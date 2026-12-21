@@ -1,7 +1,10 @@
 {
   "origin": "TLV",
   "currency": "ILS",
-  "passengers": { "adults": 1, "children": 0 },
+  "passengers": {
+    "_comment": "מחפשים עם 2 מבוגרים (זוג) כדי לוודא שיש 2 מקומות במחיר; כל המחירים מוצגים לאדם",
+    "adults": 2
+  },
   "cabin": "economy",
   "maxStops": 1,
   "trip": {
@@ -11,16 +14,77 @@
     "nightsMax": 16,
     "holidayStart": "2027-04-21",
     "holidayEnd": "2027-04-28",
+    "sederAbroad": {
+      "_comment": "ברירת מחדל: להיות בחו\"ל בליל הסדר (21.4 בערב) – יציאה עד 20.4 וחזרה אחרי 22.4",
+      "enabledByDefault": true,
+      "lastDeparture": "2027-04-20",
+      "firstReturn": "2027-04-22"
+    },
     "holidayNote": "פסח תשפ\"ז: ערב החג 21.4.2027, החג 22–28.4.2027"
   },
   "defaultDestination": "VN",
   "destinations": [
-    { "code": "VN", "name": "וייטנאם", "flag": "🇻🇳", "airports": ["SGN", "HAN", "DAD"], "enabled": true, "primary": true },
-    { "code": "TH", "name": "תאילנד", "flag": "🇹🇭", "airports": ["BKK", "HKT"], "enabled": true },
-    { "code": "PH", "name": "פיליפינים", "flag": "🇵🇭", "airports": ["MNL", "CEB"], "enabled": true },
-    { "code": "ID", "name": "באלי", "flag": "🇮🇩", "airports": ["DPS"], "enabled": true },
-    { "code": "LK", "name": "סרי לנקה", "flag": "🇱🇰", "airports": ["CMB"], "enabled": true },
-    { "code": "JP", "name": "יפן", "flag": "🇯🇵", "airports": ["NRT", "HND", "KIX"], "enabled": true }
+    {
+      "code": "VN",
+      "name": "וייטנאם",
+      "flag": "🇻🇳",
+      "airports": [
+        "SGN",
+        "HAN",
+        "DAD"
+      ],
+      "enabled": true,
+      "primary": true
+    },
+    {
+      "code": "TH",
+      "name": "תאילנד",
+      "flag": "🇹🇭",
+      "airports": [
+        "BKK",
+        "HKT"
+      ],
+      "enabled": true
+    },
+    {
+      "code": "PH",
+      "name": "פיליפינים",
+      "flag": "🇵🇭",
+      "airports": [
+        "MNL",
+        "CEB"
+      ],
+      "enabled": true
+    },
+    {
+      "code": "ID",
+      "name": "באלי",
+      "flag": "🇮🇩",
+      "airports": [
+        "DPS"
+      ],
+      "enabled": true
+    },
+    {
+      "code": "LK",
+      "name": "סרי לנקה",
+      "flag": "🇱🇰",
+      "airports": [
+        "CMB"
+      ],
+      "enabled": true
+    },
+    {
+      "code": "JP",
+      "name": "יפן",
+      "flag": "🇯🇵",
+      "airports": [
+        "NRT",
+        "HND",
+        "KIX"
+      ],
+      "enabled": true
+    }
   ],
   "scoring": {
     "_comment": "כמה שקלים שווה לך שעת טיסה/המתנה מיותרת – משמש לדירוג 'אטרקטיביות'",
@@ -29,14 +93,34 @@
     "longLayoverPenalty": 150
   },
   "providers": {
-    "travelpayouts": { "_comment": "סריקה רחבה וזולה (Aviasales) – כל המטריצה בכל ריצה" },
-    "serpapi": { "_comment": "Google Flights חי. 6 קריאות ביום ≈ 180 בחודש – בתוך התוכנית החינמית", "minHoursBetweenRuns": 24, "callsPerRun": 4, "primaryOnly": true, "bookingOptionsForTop": 1 },
-    "duffel": { "_comment": "מחירים ישירות מחברות התעופה (NDC)", "minHoursBetweenRuns": 4, "callsPerRun": 12, "primaryOnly": true }
+    "travelpayouts": {
+      "_comment": "סריקה רחבה וזולה (Aviasales) – כל המטריצה בכל ריצה"
+    },
+    "serpapi": {
+      "_comment": "Google Flights חי + קישור ישיר להזמנה. ~9 קריאות כל 30 שעות ≈ 220 בחודש (התוכנית החינמית: 250)",
+      "minHoursBetweenRuns": 30,
+      "callsPerRun": 3,
+      "primaryOnly": true,
+      "bookingOptionsForTop": 3
+    },
+    "duffel": {
+      "_comment": "מחירים ישירות מחברות התעופה (NDC)",
+      "minHoursBetweenRuns": 4,
+      "callsPerRun": 12,
+      "primaryOnly": true
+    }
   },
   "alerts": {
-    "_comment": "התראה כשנמצא מחיר נמוך חדש (לכל הזמנים) – רק אם הירידה לפחות minDropIls",
-    "minDropIls": 30,
+    "_comment": "התראה בכל פעם שנמצא מחיר נמוך מכל מה שנמצא קודם (למשל 4,000 ← 3,890). minDropIls = ירידה מינימלית בשקלים לאדם",
+    "minDropIls": 1,
     "targetPriceIls": 0,
     "notifyAlsoForNonPrimary": false
+  },
+  "display": {
+    "defaultTravelers": 2
+  },
+  "push": {
+    "_comment": "מפתח ציבורי להתראות פוש לאייפון. המפתח הפרטי נשמר רק כ-Secret בשם VAPID_PRIVATE_KEY",
+    "vapidPublicKey": "BHUzLXGsSXV770DbqGXP0mrQryavcSIQ4emYGnl2rAuExluy2XXT0suWdSVoDe4dneT2jBVLyiul_3-eNkJiQSM"
   }
 }

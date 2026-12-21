@@ -12,7 +12,7 @@ function baseParams(cfg, dest, combo) {
   return {
     engine: 'google_flights', departure_id: cfg.origin, arrival_id: dest.airports.join(','),
     outbound_date: combo.depart, return_date: combo.ret, type: '1', currency: 'ILS', hl: 'en', gl: 'il',
-    adults: String(cfg.passengers.adults), children: String(cfg.passengers.children || 0),
+    adults: String(cfg.passengers.adults || 1),
     stops: cfg.maxStops <= 0 ? '1' : cfg.maxStops === 1 ? '2' : '3', api_key: process.env.SERPAPI_KEY,
   };
 }
@@ -21,6 +21,8 @@ const toSegments = (flights) => (flights || []).map((f) => {
   const [carrier, num] = (f.flight_number || '').split(' ');
   return { from: f.departure_airport?.id, to: f.arrival_airport?.id, dep: f.departure_airport?.time?.replace(' ', 'T'), arr: f.arrival_airport?.time?.replace(' ', 'T'), carrier, flightNo: num || '', airlineName: f.airline };
 });
+
+const perAdult = (cfg, total) => total / (cfg.passengers.adults || 1);
 
 export async function searchCombo({ cfg, dest, combo }) {
   const j = await fetchJson(`${BASE}?${new URLSearchParams(baseParams(cfg, dest, combo))}`);
@@ -31,7 +33,7 @@ export async function searchCombo({ cfg, dest, combo }) {
     const outbound = legFromSegments(segs, f.total_duration);
     const o = makeOffer({
       destCode: dest.code, origin: cfg.origin, destination: segs.at(-1)?.to || dest.airports[0],
-      departDate: combo.depart, returnDate: combo.ret, price: f.price, airlines: segs.map((s) => s.carrier), outbound,
+      departDate: combo.depart, returnDate: combo.ret, price: perAdult(cfg, f.price), airlines: segs.map((s) => s.carrier), outbound,
       inbound: { stops: outbound.stops, durationMin: outbound.durationMin, via: [], layovers: [], segments: [], estimated: true },
       source: { provider: name, label: 'Google Flights', kind: 'meta', url: j.search_metadata?.google_flights_url },
     });
@@ -39,7 +41,7 @@ export async function searchCombo({ cfg, dest, combo }) {
     return o;
   });
   const pi = j.price_insights;
-  const insights = pi ? { level: pi.price_level, typicalLow: pi.typical_price_range?.[0], typicalHigh: pi.typical_price_range?.[1], lowest: pi.lowest_price, combo: combo.key } : null;
+  const insights = pi ? { level: pi.price_level, typicalLow: pi.typical_price_range?.[0] && perAdult(cfg, pi.typical_price_range[0]), typicalHigh: pi.typical_price_range?.[1] && perAdult(cfg, pi.typical_price_range[1]), lowest: pi.lowest_price && perAdult(cfg, pi.lowest_price), combo: combo.key } : null;
   return { offers, insights };
 }
 
@@ -59,14 +61,20 @@ export async function enrichWithBookingOptions({ cfg, dest, offer }) {
   offer.airlines = [...new Set([...offer.airlines, ...segs.map((s) => s.carrier)])];
   if (!back.booking_token) return offer;
   const b = await fetchJson(`${BASE}?${new URLSearchParams({ ...baseParams(cfg, dest, combo), booking_token: back.booking_token })}`);
+  const googleUrl = b.search_metadata?.google_flights_url || null; // Google Flights page of this exact itinerary
+  offer.googleBookingUrl = googleUrl;
   const airlineNames = new Set([...offer.outbound.segments, ...offer.inbound.segments].map((s) => s.airlineName?.toLowerCase()));
   for (const opt of b.booking_options || []) {
     const t = opt.together;
     if (!t?.price) continue;
     const isAirline = airlineNames.has(String(t.book_with || '').toLowerCase()) || /airline|airways|air /i.test(t.book_with || '');
+    const req = t.booking_request;
     offer.sources.push({
-      provider: name, label: t.book_with || 'Google option', kind: isAirline ? 'airline' : 'ota', price: Math.round(t.price),
-      url: b.search_metadata?.google_flights_url || null, checkedAt: new Date().toISOString(),
+      provider: name, label: t.book_with || 'Google option', kind: isAirline ? 'airline' : 'ota', price: Math.round(perAdult(cfg, t.price)),
+      url: googleUrl,
+      // POSTing this form opens the seller's own page with this exact flight already selected
+      booking: req?.url && req?.post_data ? { url: req.url, post: req.post_data } : null,
+      checkedAt: new Date().toISOString(),
     });
   }
   offer.bookingOptionsChecked = true;

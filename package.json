@@ -12,5 +12,10 @@
     "test": "node --test scripts/test/*.test.mjs",
     "serve": "npx --yes http-server public -p 8080 -c-1"
   },
-  "engines": { "node": ">=20" }
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "web-push": "^3.6.7"
+  }
 }

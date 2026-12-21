@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { readJson, ilsFmt } from './lib/store.mjs';
 import { notify } from './lib/notify.mjs';
-import { offerLine } from './search.mjs';
+import { offerLine, priceText } from './search.mjs';
 import { diffDays } from './lib/dates.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -41,8 +41,8 @@ async function main() {
     .sort((a, b) => a.o.price - b.o.price).slice(0, 2);
   const demo = latest.mode === 'demo' ? '\n\n⚠️ נתוני דמו – עוד לא חוברו מפתחות API אמיתיים.' : '';
   await notify({
-    title: `🗓️ תזכורת שבועית: ${dest.name} לפסח מ-${ilsFmt(v.cheapest.price)}`,
-    message: `${v.text}\n\nהכי זול: ${offerLine(v.cheapest)}\n\n3 האטרקטיביות:\n${top3.map((o, i) => `${i + 1}. ${ilsFmt(o.price)} – ${offerLine(o)}`).join('\n')}${others.length ? `\n\nלהשוואה: ${others.map((x) => `${x.d.flag} ${x.d.name} ${ilsFmt(x.o.price)}`).join(' · ')}` : ''}${demo}`,
+    title: `🗓️ תזכורת יום חמישי: ${dest.name} לפסח מ-${ilsFmt(v.cheapest.price)} לאדם – לא לשכוח לסגור טיסה!`,
+    message: `${v.text}\n\nהכי זול: ${priceText(v.cheapest.price, latest.defaultTravelers)}\n${offerLine(v.cheapest)}\n\n3 האטרקטיביות (לאדם):\n${top3.map((o, i) => `${i + 1}. ${ilsFmt(o.price)} – ${offerLine(o)}`).join('\n')}${others.length ? `\n\nלהשוואה: ${others.map((x) => `${x.d.flag} ${x.d.name} ${ilsFmt(x.o.price)}`).join(' · ')}` : ''}${demo}`,
     url: latest.appUrl, priority: 4, tags: ['calendar', 'airplane'],
   });
 }

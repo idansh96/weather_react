@@ -12,10 +12,8 @@ const isoDurationToMin = (d) => {
 };
 
 export async function searchCombo({ cfg, dest, combo, airport }) {
-  const passengers = [
-    ...Array.from({ length: cfg.passengers.adults }, () => ({ type: 'adult' })),
-    ...Array.from({ length: cfg.passengers.children || 0 }, () => ({ age: 8 })),
-  ];
+  const adults = cfg.passengers.adults || 1;
+  const passengers = Array.from({ length: adults }, () => ({ type: 'adult' }));
   const body = { data: {
     slices: [
       { origin: cfg.origin, destination: airport, departure_date: combo.depart },
@@ -38,8 +36,8 @@ export async function searchCombo({ cfg, dest, combo, airport }) {
     const rate = await fxToIls(o.total_currency);
     offers.push(makeOffer({
       destCode: dest.code, origin: cfg.origin, destination: airport, departDate: combo.depart, returnDate: combo.ret,
-      price: +o.total_amount * rate, airlines: legs.flatMap((l) => l.segments.map((s) => s.carrier)), outbound: legs[0], inbound: legs[1],
-      source: { provider: name, label: `${o.owner?.name || 'Airline'} (ישיר)`, kind: 'airline', url: null },
+      price: (+o.total_amount * rate) / adults, airlines: legs.flatMap((l) => l.segments.map((s) => s.carrier)), outbound: legs[0], inbound: legs[1],
+      source: { provider: name, label: `${o.owner?.name || 'Airline'} (מחיר ישיר)`, kind: 'airline', url: null },
     }));
   }
   return { offers };

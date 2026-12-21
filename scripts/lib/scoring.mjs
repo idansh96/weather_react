@@ -42,6 +42,7 @@ export function mergeOffers(offers) {
       if (!same) prev.sources.push(src);
       else if (src.price < same.price) Object.assign(same, src);
     }
+    if (!prev.googleBookingUrl && o.googleBookingUrl) prev.googleBookingUrl = o.googleBookingUrl;
     // richer itinerary details win
     if (!prev.outbound?.segments?.length && o.outbound?.segments?.length) {
       prev.outbound = o.outbound; prev.inbound = o.inbound; prev.totalDurationMin = o.totalDurationMin;

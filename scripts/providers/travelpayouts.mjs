@@ -14,7 +14,6 @@ export async function scanDestination({ cfg, dest }) {
   const lastReturn = addDays(departTo, cfg.trip.nightsMax);
   const retMonths = [...new Set([addDays(departFrom, cfg.trip.nightsMin).slice(0, 7), lastReturn.slice(0, 7)])];
   const offers = [];
-  const adults = cfg.passengers.adults + (cfg.passengers.children || 0);
   for (const airport of dest.airports) {
     for (const dm of depMonths) for (const rm of retMonths) {
       if (rm < dm) continue;
@@ -33,8 +32,8 @@ export async function scanDestination({ cfg, dest }) {
         const inbound = { stops: t.return_transfers ?? 0, durationMin: t.duration_back ?? null, via: [], layovers: [], segments: [], departTime: t.return_at.slice(11, 16), arriveTime: null };
         offers.push(makeOffer({
           destCode: dest.code, origin: cfg.origin, destination: t.destination_airport || airport,
-          departDate: dep, returnDate: ret, price: t.price * adults, airlines: [t.airline], outbound, inbound,
-          source: { provider: name, label: 'Aviasales (מטמון)', kind: 'meta', url: t.link ? `https://www.aviasales.com${t.link}` : null },
+          departDate: dep, returnDate: ret, price: t.price, airlines: [t.airline], outbound, inbound,
+          source: { provider: name, label: 'Aviasales', kind: 'meta', cached: true, url: t.link ? `https://www.aviasales.com${t.link}` : null },
         }));
       }
     }

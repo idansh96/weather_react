@@ -56,7 +56,6 @@ function buildLeg(from, to, hub, dateIso, depHour, m1, m2, layoverMin, carrier, 
 
 export async function scanDestination({ cfg, dest, runSeed }) {
   const offers = [];
-  const adults = cfg.passengers.adults + (cfg.passengers.children || 0);
   for (const combo of buildCombos(cfg.trip)) {
     for (const [carrier, hub, m1, m2, factor, depHour] of ROUTES[dest.code] || ROUTES.VN) {
       const r = rng(`${dest.code}|${combo.key}|${carrier}|${runSeed}`);
@@ -67,7 +66,7 @@ export async function scanDestination({ cfg, dest, runSeed }) {
       const perPerson = BASE[dest.code] * season(combo.depart) * factor * weekendReturn * (0.93 + r() * 0.14) * (combo.nights === 15 ? 1 : 1.02);
       const out = buildLeg(cfg.origin, airport, hub, combo.depart, depHour, m1, m2, 90 + Math.floor(stable() * 8) * 60, carrier, stable);
       const back = buildLeg(airport, cfg.origin, hub, combo.ret, (depHour + 9) % 24, m2, m1, 80 + Math.floor(stable() * 6) * 60, carrier, stable);
-      const price = Math.round((perPerson * adults) / 10) * 10;
+      const price = Math.round(perPerson / 10) * 10; // per adult
       const o = makeOffer({
         destCode: dest.code, origin: cfg.origin, destination: airport, departDate: combo.depart, returnDate: combo.ret,
         price, airlines: [carrier], outbound: out, inbound: back,
@@ -82,5 +81,5 @@ export async function scanDestination({ cfg, dest, runSeed }) {
       offers.push(o);
     }
   }
-  return { offers, coveredAllCombos: true, insights: { level: 'typical', typicalLow: Math.round(BASE[dest.code] * 0.9 * adults), typicalHigh: Math.round(BASE[dest.code] * 1.25 * adults), demo: true } };
+  return { offers, coveredAllCombos: true, insights: { level: 'typical', typicalLow: Math.round(BASE[dest.code] * 0.9), typicalHigh: Math.round(BASE[dest.code] * 1.25), demo: true } };
 }

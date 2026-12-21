@@ -28,6 +28,10 @@ export const appUrl = () => process.env.APP_URL || (process.env.GITHUB_REPOSITOR
   : 'http://localhost:8080/');
 
 const dm = (iso) => `${+iso.slice(8, 10)}.${+iso.slice(5, 7)}`;
+/** "₪3,890 לאדם · ₪7,780 לזוג" */
+export const priceText = (perAdult, travelers = 2) => `${ilsFmt(perAdult)} לאדם${travelers > 1 ? ` · ${ilsFmt(perAdult * travelers)} ${travelers === 2 ? 'לזוג' : `ל-${travelers} נוסעים`}` : ''}`;
+/** Seder night abroad: leave by the day before Passover eve, come back after it. */
+export const sederOk = (trip, o) => !trip.sederAbroad || (o.departDate <= trip.sederAbroad.lastDeparture && o.returnDate >= trip.sederAbroad.firstReturn);
 export const offerLine = (o) => {
   const stops = o.maxStops === 0 ? 'ישירה' : `עצירה אחת${o.outbound?.via?.length ? ` (${o.outbound.via.join('/')})` : ''}`;
   return `${o.origin}→${o.destination} | ${dm(o.departDate)}–${dm(o.returnDate)} (${o.nights} לילות) | ${o.airlines.map(airlineName).join(' + ')} | ${stops}`;
@@ -160,9 +164,12 @@ export async function run() {
     channels: configuredChannels(),
     origin: cfg.origin, currency: cfg.currency, passengers: cfg.passengers, maxStops: cfg.maxStops, trip: cfg.trip,
     defaultDestination: cfg.defaultDestination, airlines: AIRLINES,
+    priceBasis: 'adult', defaultTravelers: cfg.display?.defaultTravelers || 2,
+    repo: process.env.GITHUB_REPOSITORY || null, vapidPublicKey: cfg.push?.vapidPublicKey || null,
     destinations: {}, errors: errors.slice(0, 20),
   };
   const alerts = [];
+  const travelers = cfg.display?.defaultTravelers || 2;
   for (const dest of cfg.destinations.filter((d) => d.enabled)) {
     let offers = mergeOffers(pool.entries.filter((e) => e.dest === dest.code).map((e) => e.offer))
       .filter((o) => o.maxStops <= cfg.maxStops);
@@ -178,10 +185,18 @@ export async function run() {
       const k = comboKey(o.departDate, o.returnDate);
       if (!bestPerCombo.has(k)) { bestPerCombo.set(k, o); matrix[k] = { price: o.price, fp: o.fingerprint, nights: o.nights }; }
     }
-    const top3 = pickTop(offers, 3);
+    const sederOffers = offers.filter((o) => sederOk(cfg.trip, o));
+    const views = {
+      all: { cheapest: offers[0] || null, top3: pickTop(offers, 3) },
+      seder: { cheapest: sederOffers[0] || null, top3: pickTop(sederOffers, 3) },
+    };
+    // the "main" view drives alerts and the weekly reminder
+    const mainView = cfg.trip.sederAbroad?.enabledByDefault && views.seder.cheapest ? views.seder : views.all;
+    const top3 = mainView.top3;
     const keep = new Map();
-    for (const o of [...bestPerCombo.values(), ...top3, ...[...offers].sort((a, b) => a.score - b.score).slice(0, 15)]) keep.set(o.fingerprint, o);
-    const cheapest = offers[0] || null;
+    for (const o of [...bestPerCombo.values(), ...views.all.top3, ...views.seder.top3,
+      ...[...offers].sort((a, b) => a.score - b.score).slice(0, 15), ...[...sederOffers].sort((a, b) => a.score - b.score).slice(0, 10)]) keep.set(o.fingerprint, o);
+    const cheapest = mainView.cheapest;
 
     // history + alerts
     const h = (history.dests[dest.code] ??= { lowestEver: null, points: [] });
@@ -196,8 +211,8 @@ export async function run() {
         h.lowestEver = { price: cheapest.price, foundAt: nowIso, line: offerLine(cheapest), fp: cheapest.fingerprint };
         if (shouldAlert && (!prev || drop >= (cfg.alerts?.minDropIls ?? 0))) {
           alerts.push({
-            title: prev ? `✈️ מחיר נמוך חדש ל${dest.name}: ${ilsFmt(cheapest.price)}` : `✈️ המעקב התחיל – ${dest.name} מ-${ilsFmt(cheapest.price)}`,
-            message: `${offerLine(cheapest)}\nהכי זול אצל: ${cheapest.cheapestSource}${prev ? `\nהשפל הקודם: ${ilsFmt(prev.price)} (ירידה של ${ilsFmt(drop)})` : ''}`,
+            title: prev ? `✈️ ירידת מחיר ל${dest.name}: ${ilsFmt(cheapest.price)} לאדם` : `✈️ המעקב התחיל – ${dest.name} מ-${ilsFmt(cheapest.price)} לאדם`,
+            message: `${priceText(cheapest.price, travelers)}\n${offerLine(cheapest)}\nהכי זול אצל: ${cheapest.cheapestSource}${prev ? `\nהמחיר הנמוך הקודם: ${ilsFmt(prev.price)} – ירד ב-${ilsFmt(drop)} לאדם` : ''}`,
             url: `${appUrl()}#${dest.code}`, priority: prev ? 5 : 3, tags: ['airplane', 'chart_with_downwards_trend'],
           });
         }
@@ -205,13 +220,14 @@ export async function run() {
       const target = cfg.alerts?.targetPriceIls;
       if (shouldAlert && target > 0 && cheapest.price <= target && h.lastTargetAlertPrice !== cheapest.price && !alerts.length) {
         h.lastTargetAlertPrice = cheapest.price;
-        alerts.push({ title: `🎯 ${dest.name} מתחת למחיר היעד: ${ilsFmt(cheapest.price)}`, message: offerLine(cheapest), url: `${appUrl()}#${dest.code}`, priority: 5 });
+        alerts.push({ title: `🎯 ${dest.name} מתחת למחיר היעד: ${ilsFmt(cheapest.price)} לאדם`, message: `${priceText(cheapest.price, travelers)}\n${offerLine(cheapest)}`, url: `${appUrl()}#${dest.code}`, priority: 5 });
       }
     }
     latest.destinations[dest.code] = {
       code: dest.code, name: dest.name, flag: dest.flag, airports: dest.airports, primary: !!dest.primary,
       cheapestFp: cheapest?.fingerprint || null,
       top3Fp: top3.map((o) => o.fingerprint),
+      views: Object.fromEntries(Object.entries(views).map(([k, v]) => [k, { cheapestFp: v.cheapest?.fingerprint || null, top3Fp: v.top3.map((o) => o.fingerprint) }])),
       matrix,
       offers: [...keep.values()].sort((a, b) => a.price - b.price),
       insights: insightsByDest[dest.code] || null,

@@ -56,3 +56,20 @@ test('weekly verdict says "book now" at the lowest price ever', () => {
   assert.match(verdict(dest2, '2027-01-07').text, /סביר/);
   assert.match(verdict(dest2, '2027-03-01').text, /לסגור בקרוב/);
 });
+
+test('per-adult price text and Seder-abroad rule', async () => {
+  const { priceText, sederOk } = await import('../search.mjs');
+  assert.equal(priceText(3890, 2), '₪3,890 לאדם · ₪7,780 לזוג');
+  assert.equal(priceText(3890, 1), '₪3,890 לאדם');
+  const trip = { sederAbroad: { lastDeparture: '2027-04-20', firstReturn: '2027-04-22' } };
+  assert.ok(sederOk(trip, { departDate: '2027-04-20', returnDate: '2027-05-05' }));
+  assert.ok(!sederOk(trip, { departDate: '2027-04-21', returnDate: '2027-05-05' })); // would spend Seder night on the plane
+});
+
+test('push subscriptions: one per line or JSON array', async () => {
+  const { parseSubscriptions } = await import('../lib/notify.mjs');
+  const s = { endpoint: 'https://web.push.apple.com/x', keys: { p256dh: 'a', auth: 'b' } };
+  assert.equal(parseSubscriptions(`${JSON.stringify(s)}\n${JSON.stringify(s)}\n`).length, 2);
+  assert.equal(parseSubscriptions(JSON.stringify([s])).length, 1);
+  assert.equal(parseSubscriptions('').length, 0);
+});
