@@ -317,7 +317,7 @@ async function enablePush() {
     const reg = await navigator.serviceWorker.ready;
     const sub = (await reg.pushManager.getSubscription()) || (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(data.vapidPublicKey) }));
     const url = data.repo ? `https://github.com/${data.repo}/settings/secrets/actions` : '';
-    renderPush(`<p class="ok">המכשיר רשום ✓</p><p class="small">צעד אחרון, פעם אחת: מעתיקים את הקוד ושומרים אותו ב-GitHub כ-Secret בשם <b>PUSH_SUBSCRIPTIONS</b>. מכשיר נוסף (למשל של אשתך) = עוד שורה באותו Secret.</p>
+    renderPush(`<p class="ok">המכשיר רשום ✓</p><p class="small">צעד אחרון, פעם אחת: לוחצים "העתקת הקוד" ושולחים אותו ל-Claude בצ'אט. Claude ישמור אותו מוצפן. אפשר גם לשמור אותו ב-GitHub כ-Secret בשם <b>PUSH_SUBSCRIPTIONS</b>.</p>
       <textarea readonly id="sub-json" rows="3">${esc(JSON.stringify(sub))}</textarea>
       <div class="cta-row"><button class="btn soft" id="copy-sub">העתקת הקוד</button>${url ? `<a class="btn soft" href="${esc(url)}" target="_blank" rel="noopener">פתיחת ה-Secrets</a>` : ''}</div>`);
   } catch (e) { renderPush(`<p class="warn">שגיאה: ${esc(e.message)}</p>`); }

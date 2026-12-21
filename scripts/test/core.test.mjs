@@ -73,3 +73,11 @@ test('push subscriptions: one per line or JSON array', async () => {
   assert.equal(parseSubscriptions(JSON.stringify([s])).length, 1);
   assert.equal(parseSubscriptions('').length, 0);
 });
+
+test('encrypted push subscriptions round-trip', async () => {
+  const { encryptSubscriptions, decryptSubscriptions } = await import('../lib/notify.mjs');
+  const json = JSON.stringify([{ endpoint: 'https://web.push.apple.com/x', keys: { p256dh: 'a', auth: 'b' } }]);
+  const blob = encryptSubscriptions(json, 'k1');
+  assert.equal(decryptSubscriptions(blob, 'k1'), json);
+  assert.throws(() => decryptSubscriptions(blob, 'other-key'));
+});

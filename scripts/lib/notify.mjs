@@ -20,7 +20,33 @@ export function parseSubscriptions(raw) {
   return t.split(/\n+/).map((l) => l.trim()).filter(Boolean).map((l) => JSON.parse(l));
 }
 
-const hasWebPush = () => Boolean(env.VAPID_PRIVATE_KEY && env.PUSH_SUBSCRIPTIONS);
+// Subscriptions can also live in the repo, encrypted with a key derived from VAPID_PRIVATE_KEY (AES-256-GCM),
+// so a device can be added without editing GitHub secrets on a phone. File: push-subscriptions.enc
+import { createHash, createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import { existsSync } from 'node:fs';
+const ENC_FILE = join(ROOT, 'push-subscriptions.enc');
+const encKey = (vapid) => createHash('sha256').update(`push-subs:${vapid.trim()}`).digest();
+export function encryptSubscriptions(json, vapid) {
+  const iv = randomBytes(12), c = createCipheriv('aes-256-gcm', encKey(vapid), iv);
+  const data = Buffer.concat([c.update(json, 'utf8'), c.final()]);
+  return [iv, c.getAuthTag(), data].map((b) => b.toString('base64')).join('.');
+}
+export function decryptSubscriptions(blob, vapid) {
+  const [iv, tag, data] = blob.trim().split('.').map((x) => Buffer.from(x, 'base64'));
+  const d = createDecipheriv('aes-256-gcm', encKey(vapid), iv);
+  d.setAuthTag(tag);
+  return Buffer.concat([d.update(data), d.final()]).toString('utf8');
+}
+function allSubscriptionsRaw() {
+  const parts = [];
+  if (env.PUSH_SUBSCRIPTIONS?.trim()) parts.push(env.PUSH_SUBSCRIPTIONS.trim());
+  if (env.VAPID_PRIVATE_KEY && existsSync(ENC_FILE)) {
+    try { parts.push(decryptSubscriptions(readFileSync(ENC_FILE, 'utf8'), env.VAPID_PRIVATE_KEY)); }
+    catch (e) { console.warn(`[notify] could not decrypt ${ENC_FILE}: ${e.message}`); }
+  }
+  return parts.map((p) => (p.startsWith('[') ? JSON.parse(p).map((x) => JSON.stringify(x)).join('\n') : p)).join('\n');
+}
+const hasWebPush = () => Boolean(env.VAPID_PRIVATE_KEY && allSubscriptionsRaw());
 
 async function webpush({ title, message, url }) {
   const { default: wp } = await import('web-push');
@@ -28,7 +54,7 @@ async function webpush({ title, message, url }) {
   const subject = url?.startsWith('https://') ? new URL(url).origin : 'https://github.com';
   wp.setVapidDetails(subject, cfg.push.vapidPublicKey, env.VAPID_PRIVATE_KEY.trim());
   const payload = JSON.stringify({ title, body: message.slice(0, 1500), url });
-  const subs = parseSubscriptions(env.PUSH_SUBSCRIPTIONS);
+  const subs = parseSubscriptions(allSubscriptionsRaw());
   let ok = 0;
   const errs = [];
   for (const sub of subs) {
@@ -41,7 +67,7 @@ async function webpush({ title, message, url }) {
 
 export function configuredChannels() {
   const ch = [];
-  if (hasWebPush()) ch.push(`פוש לנייד (${(() => { try { return parseSubscriptions(env.PUSH_SUBSCRIPTIONS).length; } catch { return '?'; } })()} מכשירים)`);
+  if (hasWebPush()) ch.push(`פוש לנייד (${(() => { try { return parseSubscriptions(allSubscriptionsRaw()).length; } catch { return '?'; } })()} מכשירים)`);
   if (env.NTFY_TOPIC) ch.push('push (ntfy)');
   if (env.CALLMEBOT_PHONE && env.CALLMEBOT_APIKEY) ch.push('WhatsApp');
   if (env.TWILIO_SID && env.TWILIO_TOKEN && env.TWILIO_FROM && env.TWILIO_TO) ch.push('WhatsApp (Twilio)');
