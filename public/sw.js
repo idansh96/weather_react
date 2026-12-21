@@ -1,5 +1,5 @@
 // Offline support: app shell cached, prices always network-first.
-const CACHE = 'flight-hunter-v3';
+const CACHE = 'chapes-tisa-v4';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'icon.svg', 'manifest.webmanifest'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k))))); self.clients.claim(); });
@@ -12,8 +12,8 @@ self.addEventListener('fetch', (e) => {
 // Push notifications sent by the GitHub Actions scanner (price drop / Thursday reminder)
 self.addEventListener('push', (e) => {
   let d = {};
-  try { d = e.data.json(); } catch { d = { title: 'צייד הטיסות', body: e.data?.text() || '' }; }
-  e.waitUntil(self.registration.showNotification(d.title || 'צייד הטיסות לפסח', {
+  try { d = e.data.json(); } catch { d = { title: 'חפש טיסה', body: e.data?.text() || '' }; }
+  e.waitUntil(self.registration.showNotification(d.title || 'חפש טיסה', {
     body: d.body || '', icon: 'icon.svg', badge: 'icon.svg', data: { url: d.url || './' }, lang: 'he', dir: 'rtl',
   }));
 });
