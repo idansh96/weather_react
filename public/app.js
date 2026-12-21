@@ -243,5 +243,5 @@ async function load() {
   } finally { $('#refresh').classList.remove('spin'); }
 }
 
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 load();
