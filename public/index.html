@@ -3,42 +3,44 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0e7c86">
+  <meta name="theme-color" content="#0b3c49">
   <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="טיסה לפסח">
   <title>צייד הטיסות לפסח</title>
-  <meta name="claude:search" content="Mobile flight price tracker in Hebrew for a two-week Passover trip to Vietnam or alternative Asian destinations. Shows the cheapest round-trip with at most one stop, the top three attractive options, a price calendar with flexible-date controls and a seller comparison. Similar to a fare calendar or flight deal alert app.">
+  <meta name="claude:search" content="Mobile flight price tracker in Hebrew for a two-week Passover trip to Vietnam or alternative Asian destinations. Shows the cheapest round-trip with at most one stop, the top three options, a price calendar with flexible dates, seller comparison and booking links, in a tabbed app with a deep teal header and lantern-orange buttons. Similar to a fare calendar or flight deal alert app.">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;600;700;800&display=swap">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header class="top">
-    <div class="top-row">
-      <h1>✈️ צייד הטיסות לפסח</h1>
-      <button id="refresh" class="icon-btn" aria-label="רענון">⟳</button>
+  <header class="band" id="band">
+    <div class="bar">
+      <div class="brand">צייד הטיסות <span>· פסח 2027</span></div>
+      <button id="refresh" class="icon-btn" aria-label="רענון מחירים"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 15.5-6.2L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15.5 6.2L3 16"/><path d="M3 21v-5h5"/></svg></button>
     </div>
-    <div id="updated" class="muted small"></div>
-    <nav id="dests" class="chips" aria-label="יעד"></nav>
+    <nav id="dests" class="dests" aria-label="בחירת יעד"></nav>
+    <div id="hero" class="hero"><div class="loading">טוען מחירים…</div></div>
   </header>
 
-  <main id="app">
-    <div class="loading">טוען מחירים…</div>
-  </main>
+  <div class="filters" id="filters"></div>
 
-  <template id="tpl-offer">
-    <article class="offer">
-      <div class="offer-head">
-        <div class="price"></div>
-        <div class="badges"></div>
-      </div>
-      <div class="route"></div>
-      <div class="legs"></div>
-      <div class="sources"></div>
-      <div class="links"></div>
-    </article>
-  </template>
+  <main id="app"></main>
+
+  <nav class="tabbar" id="tabbar" aria-label="ניווט">
+    <button data-tab="best"><svg viewBox="0 0 24 24"><path d="M2.5 19h19"/><path d="M3.8 13.6 6 15l4.6-2.3L7 6.4l1.8-.9 6.5 5.1 4.5-2.3a2 2 0 0 1 1.8 3.6L7.2 18.3 2 14.6z"/></svg><span>הכי משתלם</span></button>
+    <button data-tab="dates"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg><span>תאריכים</span></button>
+    <button data-tab="trend"><svg viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg><span>מגמה והתראות</span></button>
+  </nav>
+
+  <div class="sheet-wrap" id="sheet-wrap" hidden>
+    <div class="backdrop" data-close="1"></div>
+    <section class="sheet" id="sheet" role="dialog" aria-modal="true" aria-label="פרטי הטיסה"></section>
+  </div>
 
   <script src="app.js" type="module"></script>
 </body>
