@@ -1,0 +1,58 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { buildCombos, inWindow, addDays } from '../lib/dates.mjs';
+import { mergeOffers, pickTop, score } from '../lib/scoring.mjs';
+import { makeOffer, legFromSegments } from '../providers/common.mjs';
+import { verdict } from '../weekly.mjs';
+
+const trip = { departFrom: '2027-04-12', departTo: '2027-04-23', nightsMin: 14, nightsMax: 16 };
+const leg = (from, to, date, carrier, via) => legFromSegments(via
+  ? [{ from, to: via, dep: `${date}T06:00`, arr: `${date}T09:00`, carrier, flightNo: '1' }, { from: via, to, dep: `${date}T11:00`, arr: `${date}T22:00`, carrier, flightNo: '2' }]
+  : [{ from, to, dep: `${date}T06:00`, arr: `${date}T18:00`, carrier, flightNo: '1' }]);
+const offer = (price, source, carrier = 'TK', depart = '2027-04-15', ret = '2027-04-30') => makeOffer({
+  destCode: 'VN', origin: 'TLV', destination: 'SGN', departDate: depart, returnDate: ret, price, airlines: [carrier],
+  outbound: leg('TLV', 'SGN', depart, carrier, 'IST'), inbound: leg('SGN', 'TLV', ret, carrier, 'IST'),
+  source: { provider: 'x', label: source, kind: 'ota' },
+});
+
+test('date window: 12 departure days x 3 trip lengths', () => {
+  const c = buildCombos(trip);
+  assert.equal(c.length, 36);
+  assert.equal(c[0].ret, '2027-04-26');
+  assert.ok(inWindow(trip, '2027-04-20', addDays('2027-04-20', 15)));
+  assert.ok(!inWindow(trip, '2027-04-20', addDays('2027-04-20', 17)));
+  assert.ok(!inWindow(trip, '2027-04-25', addDays('2027-04-25', 15)));
+});
+
+test('layovers are computed from segments', () => {
+  const l = leg('TLV', 'SGN', '2027-04-15', 'TK', 'IST');
+  assert.equal(l.stops, 1);
+  assert.equal(l.layovers[0].airport, 'IST');
+  assert.equal(l.layovers[0].durationMin, 120);
+});
+
+test('same itinerary from several sellers is merged and cheapest seller wins', () => {
+  const merged = mergeOffers([offer(4000, 'Turkish'), offer(3800, 'Trip.com'), offer(3900, 'Kiwi')]);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].price, 3800);
+  assert.equal(merged[0].cheapestSource, 'Trip.com');
+  assert.equal(merged[0].sources.length, 3);
+});
+
+test('top-3 dedupes same dates+airline and score penalises long trips', () => {
+  const cfg = { scoring: { shekelsPerExtraHour: 40 } };
+  const a = offer(3000, 'a'), b = offer(3100, 'b'), c = offer(3050, 'c', 'EK'), d = offer(3300, 'd', 'EY', '2027-04-16', '2027-05-01');
+  [a, b, c, d].forEach((o) => (o.score = score(o, cfg, o.totalDurationMin)));
+  assert.equal(score({ ...a, totalDurationMin: a.totalDurationMin + 600 }, cfg, a.totalDurationMin), 3000 + 400);
+  const top = pickTop([a, b, c, d], 3);
+  assert.deepEqual(top.map((o) => o.price), [3000, 3050, 3300]);
+});
+
+test('weekly verdict says "book now" at the lowest price ever', () => {
+  const o = offer(3000, 'x');
+  const dest = { offers: [o], cheapestFp: o.fingerprint, history: [3600, 3500, 3400, 3300, 3200, 3000].map((price) => ({ price })), lowestEver: { price: 3000 }, insights: null };
+  assert.match(verdict(dest, '2027-01-07').text, /אטרקטיבי/);
+  const dest2 = { ...dest, history: [2900, 2800, 2700, 2950, 3100].map((price) => ({ price })), lowestEver: { price: 2700 } };
+  assert.match(verdict(dest2, '2027-01-07').text, /סביר/);
+  assert.match(verdict(dest2, '2027-03-01').text, /לסגור בקרוב/);
+});

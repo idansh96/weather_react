@@ -1,0 +1,42 @@
+{
+  "origin": "TLV",
+  "currency": "ILS",
+  "passengers": { "adults": 1, "children": 0 },
+  "cabin": "economy",
+  "maxStops": 1,
+  "trip": {
+    "departFrom": "2027-04-12",
+    "departTo": "2027-04-23",
+    "nightsMin": 14,
+    "nightsMax": 16,
+    "holidayStart": "2027-04-21",
+    "holidayEnd": "2027-04-28",
+    "holidayNote": "פסח תשפ\"ז: ערב החג 21.4.2027, החג 22–28.4.2027"
+  },
+  "defaultDestination": "VN",
+  "destinations": [
+    { "code": "VN", "name": "וייטנאם", "flag": "🇻🇳", "airports": ["SGN", "HAN", "DAD"], "enabled": true, "primary": true },
+    { "code": "TH", "name": "תאילנד", "flag": "🇹🇭", "airports": ["BKK", "HKT"], "enabled": true },
+    { "code": "PH", "name": "פיליפינים", "flag": "🇵🇭", "airports": ["MNL", "CEB"], "enabled": true },
+    { "code": "ID", "name": "באלי", "flag": "🇮🇩", "airports": ["DPS"], "enabled": true },
+    { "code": "LK", "name": "סרי לנקה", "flag": "🇱🇰", "airports": ["CMB"], "enabled": true },
+    { "code": "JP", "name": "יפן", "flag": "🇯🇵", "airports": ["NRT", "HND", "KIX"], "enabled": true }
+  ],
+  "scoring": {
+    "_comment": "כמה שקלים שווה לך שעת טיסה/המתנה מיותרת – משמש לדירוג 'אטרקטיביות'",
+    "shekelsPerExtraHour": 40,
+    "longLayoverHours": 6,
+    "longLayoverPenalty": 150
+  },
+  "providers": {
+    "travelpayouts": { "_comment": "סריקה רחבה וזולה (Aviasales) – כל המטריצה בכל ריצה" },
+    "serpapi": { "_comment": "Google Flights חי. 6 קריאות ביום ≈ 180 בחודש – בתוך התוכנית החינמית", "minHoursBetweenRuns": 24, "callsPerRun": 4, "primaryOnly": true, "bookingOptionsForTop": 1 },
+    "duffel": { "_comment": "מחירים ישירות מחברות התעופה (NDC)", "minHoursBetweenRuns": 4, "callsPerRun": 12, "primaryOnly": true }
+  },
+  "alerts": {
+    "_comment": "התראה כשנמצא מחיר נמוך חדש (לכל הזמנים) – רק אם הירידה לפחות minDropIls",
+    "minDropIls": 30,
+    "targetPriceIls": 0,
+    "notifyAlsoForNonPrimary": false
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "name": "pesach-flight-hunter",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "מעקב מחירי טיסות לוייטנאם (ויעדים חלופיים) לחופשת פסח – ממשק מובייל + התראות",
+  "scripts": {
+    "search": "node scripts/search.mjs",
+    "demo": "node scripts/search.mjs --demo",
+    "weekly": "node scripts/weekly.mjs",
+    "test-notify": "node scripts/test-notify.mjs",
+    "test": "node --test scripts/test/*.test.mjs",
+    "serve": "npx --yes http-server public -p 8080 -c-1"
+  },
+  "engines": { "node": ">=20" }
+}

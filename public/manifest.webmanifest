@@ -1,0 +1,11 @@
+{
+  "name": "צייד הטיסות לפסח",
+  "short_name": "טיסה לפסח",
+  "lang": "he",
+  "dir": "rtl",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f4f7f8",
+  "theme_color": "#0e7c86",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

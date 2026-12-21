@@ -1,0 +1,74 @@
+// Google Flights (live) via SerpApi. Shows the real current price and – for the best deal –
+// the list of booking options: airline website vs. online travel agencies.
+// Docs: https://serpapi.com/google-flights-api
+import { makeOffer, legFromSegments, fetchJson } from './common.mjs';
+
+export const name = 'serpapi';
+export const enabled = () => Boolean(process.env.SERPAPI_KEY);
+
+const BASE = 'https://serpapi.com/search.json';
+
+function baseParams(cfg, dest, combo) {
+  return {
+    engine: 'google_flights', departure_id: cfg.origin, arrival_id: dest.airports.join(','),
+    outbound_date: combo.depart, return_date: combo.ret, type: '1', currency: 'ILS', hl: 'en', gl: 'il',
+    adults: String(cfg.passengers.adults), children: String(cfg.passengers.children || 0),
+    stops: cfg.maxStops <= 0 ? '1' : cfg.maxStops === 1 ? '2' : '3', api_key: process.env.SERPAPI_KEY,
+  };
+}
+
+const toSegments = (flights) => (flights || []).map((f) => {
+  const [carrier, num] = (f.flight_number || '').split(' ');
+  return { from: f.departure_airport?.id, to: f.arrival_airport?.id, dep: f.departure_airport?.time?.replace(' ', 'T'), arr: f.arrival_airport?.time?.replace(' ', 'T'), carrier, flightNo: num || '', airlineName: f.airline };
+});
+
+export async function searchCombo({ cfg, dest, combo }) {
+  const j = await fetchJson(`${BASE}?${new URLSearchParams(baseParams(cfg, dest, combo))}`);
+  if (j.error) throw new Error(j.error);
+  const all = [...(j.best_flights || []), ...(j.other_flights || [])];
+  const offers = all.filter((f) => f.price && (f.flights?.length || 9) - 1 <= cfg.maxStops).map((f) => {
+    const segs = toSegments(f.flights);
+    const outbound = legFromSegments(segs, f.total_duration);
+    const o = makeOffer({
+      destCode: dest.code, origin: cfg.origin, destination: segs.at(-1)?.to || dest.airports[0],
+      departDate: combo.depart, returnDate: combo.ret, price: f.price, airlines: segs.map((s) => s.carrier), outbound,
+      inbound: { stops: outbound.stops, durationMin: outbound.durationMin, via: [], layovers: [], segments: [], estimated: true },
+      source: { provider: name, label: 'Google Flights', kind: 'meta', url: j.search_metadata?.google_flights_url },
+    });
+    o._departureToken = f.departure_token;
+    return o;
+  });
+  const pi = j.price_insights;
+  const insights = pi ? { level: pi.price_level, typicalLow: pi.typical_price_range?.[0], typicalHigh: pi.typical_price_range?.[1], lowest: pi.lowest_price, combo: combo.key } : null;
+  return { offers, insights };
+}
+
+/** 2 extra calls: pick return flight, then fetch booking options (airline vs OTAs). Mutates the offer. */
+export async function enrichWithBookingOptions({ cfg, dest, offer }) {
+  if (!offer._departureToken) return offer;
+  const combo = { depart: offer.departDate, ret: offer.returnDate };
+  const p = { ...baseParams(cfg, dest, combo), departure_token: offer._departureToken };
+  const r = await fetchJson(`${BASE}?${new URLSearchParams(p)}`);
+  const returns = [...(r.best_flights || []), ...(r.other_flights || [])].filter((f) => (f.flights?.length || 9) - 1 <= cfg.maxStops);
+  const back = returns.sort((a, b) => a.price - b.price)[0];
+  if (!back) return offer;
+  const segs = toSegments(back.flights);
+  offer.inbound = legFromSegments(segs, back.total_duration);
+  offer.totalDurationMin = (offer.outbound?.durationMin || 0) + (offer.inbound?.durationMin || 0);
+  offer.maxStops = Math.max(offer.outbound.stops, offer.inbound.stops);
+  offer.airlines = [...new Set([...offer.airlines, ...segs.map((s) => s.carrier)])];
+  if (!back.booking_token) return offer;
+  const b = await fetchJson(`${BASE}?${new URLSearchParams({ ...baseParams(cfg, dest, combo), booking_token: back.booking_token })}`);
+  const airlineNames = new Set([...offer.outbound.segments, ...offer.inbound.segments].map((s) => s.airlineName?.toLowerCase()));
+  for (const opt of b.booking_options || []) {
+    const t = opt.together;
+    if (!t?.price) continue;
+    const isAirline = airlineNames.has(String(t.book_with || '').toLowerCase()) || /airline|airways|air /i.test(t.book_with || '');
+    offer.sources.push({
+      provider: name, label: t.book_with || 'Google option', kind: isAirline ? 'airline' : 'ota', price: Math.round(t.price),
+      url: b.search_metadata?.google_flights_url || null, checkedAt: new Date().toISOString(),
+    });
+  }
+  offer.bookingOptionsChecked = true;
+  return offer;
+}
