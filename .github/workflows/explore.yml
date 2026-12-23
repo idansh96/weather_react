@@ -1,0 +1,22 @@
+name: Explore fares
+
+on:
+  workflow_dispatch:
+    inputs:
+      jobs:
+        description: 'JSON list of Google Flights searches (each one uses the monthly quota)'
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  explore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: node scripts/explore.mjs
+        env:
+          SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
+          EXPLORE: ${{ inputs.jobs }}
