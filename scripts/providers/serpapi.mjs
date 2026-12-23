@@ -220,7 +220,8 @@ export async function scan({ cfg, dest, pool, budget, scopes, nowIso, errors, fu
       offers.sort((a, b) => a.price - b.price || a.totalDurationMin - b.totalDurationMin);
       store({ pool, dest, combo, stops, offers, nowIso });
       console.log(`[serpapi] ${combo.key} up to ${stops} stops: ${offers.length} flights${offers[0] ? `, from ${offers[0].price}` : ''}`);
-      if (withSellers && offers[0]) await enrichWithBookingOptions({ cfg, dest, offer: offers[0] });
+      const target = offers.find((x) => x.fingerprint === o.fingerprint) || offers[0]; // the flight that was asked about, if it is still sold
+      if (withSellers && target) await enrichWithBookingOptions({ cfg, dest, offer: target });
     } catch (e) { errors.push(`serpapi/${combo.key}/${stops}: ${e.message}`); }
   };
   if (full) { // once: flight details for the cheapest return date of every departure day
@@ -236,7 +237,7 @@ export async function scan({ cfg, dest, pool, budget, scopes, nowIso, errors, fu
     if (used() + 3 > budget) break;
     const o = mine().find((x) => x.maxStops <= stops && inScope(x));
     if (!o || (hasBags(o) && now - Date.parse(o.bookingOptionsChecked) < 4 * 864e5)) continue;
-    const id = `${o.departDate}|${o.returnDate}|${stops}`;
+    const id = `${o.fingerprint}|${stops}`;
     if (tried.has(id)) continue;
     tried.add(id);
     await details(o, stops, true);
