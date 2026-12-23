@@ -34,6 +34,8 @@ export const priceText = (perAdult, travelers = 2) => `${ilsFmt(perAdult)} לא�
 export const sederOk = (trip, o) => !trip.sederAbroad || (o.departDate <= trip.sederAbroad.lastDeparture && o.returnDate >= trip.sederAbroad.firstReturn);
 /** Inside the dates the user prefers: leave no earlier than, be back no later than. */
 export const inPreferred = (trip, o) => Boolean(trip.preferred) && o.departDate >= trip.preferred.departFrom && o.returnDate <= trip.preferred.returnTo;
+/** No very long wait on the way there. */
+const comfortable = (o) => o.outbound?.durationMin > 0 && o.outbound.durationMin <= 26 * 60;
 export const preferredText = (trip) => `${dm(trip.preferred.departFrom)}–${dm(trip.preferred.returnTo)}`;
 export const offerLine = (o) => {
   const n = o.outbound?.via?.length ? o.outbound.stops : o.maxStops;
@@ -106,7 +108,7 @@ export async function run() {
   const today = new Date(now), reset = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + (today.getUTCDate() >= (serpCfg.quotaResetDay ?? 1) ? 1 : 0), serpCfg.quotaResetDay ?? 1));
   const daysLeft = Math.max(1, Math.ceil((reset - now) / 864e5));
   const full = firstScan && serpLeft >= 100;
-  const serpBudget = full ? Math.min(40, serpPerHour) : force ? 12 : Math.min(serpCfg.maxCallsPerDay ?? 8, Math.floor((serpLeft ?? 0) / daysLeft));
+  const serpBudget = full ? Math.min(40, serpPerHour) : force ? 20 : Math.min(serpCfg.maxCallsPerDay ?? 8, serpLeft ?? 0, Math.ceil((serpLeft ?? 0) / daysLeft));
   if (mode === 'live' && serpapi.enabled() && (full || force)) serpDue = true;
   if (serpDue && (serpLeft == null || serpLeft < serpBudget || serpBudget < 2)) { serpDue = false; console.warn(`[serpapi] skipped: ${serpLeft} searches left for ${daysLeft} days`); }
   if (serpDue) pool.lastRun.serpapi = nowIso;
@@ -128,7 +130,7 @@ export async function run() {
     for (const e of pool.entries.filter((x) => x.dest === dest.code)) currentPrices[e.combo] = Math.min(currentPrices[e.combo] ?? Infinity, ...e.offer.sources.map((x) => x.price));
 
     if (serpDue && isPrimary) {
-      await serpapi.scan({ cfg, dest, pool, budget: serpBudget, full, nowIso, errors, scopes: [(o) => inPreferred(cfg.trip, o), (o) => sederOk(cfg.trip, o)] });
+      await serpapi.scan({ cfg, dest, pool, budget: serpBudget, full, nowIso, errors, scopes: [(o) => inPreferred(cfg.trip, o), (o) => sederOk(cfg.trip, o), (o) => inPreferred(cfg.trip, o) && comfortable(o)] });
     } else if (serpapi.enabled()) {
       if (!isPrimary && serpLeft > 60) await serpapi.scanOther({ cfg, dest, pool, nowIso, errors });
       serpapi.applyCalendars({ cfg, dest, pool });
