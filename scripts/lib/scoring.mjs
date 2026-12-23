@@ -4,6 +4,7 @@
 export function score(offer, cfg, minDurationMin) {
   const s = cfg.scoring || {};
   const perHour = s.shekelsPerExtraHour ?? 40;
+  if (!offer.totalDurationMin) return Math.round(offer.price + 1000); // no flight details yet: do not recommend it over a known flight
   const extraHours = Math.max(0, (offer.totalDurationMin - (minDurationMin || offer.totalDurationMin)) / 60);
   let penalty = extraHours * perHour;
   for (const leg of [offer.outbound, offer.inbound]) {

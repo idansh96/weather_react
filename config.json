@@ -6,7 +6,7 @@
     "adults": 2
   },
   "cabin": "economy",
-  "maxStops": 1,
+  "maxStops": 2,
   "trip": {
     "departFrom": "2027-04-12",
     "departTo": "2027-04-23",
@@ -102,12 +102,12 @@
       "_comment": "סריקה רחבה וזולה (Aviasales) – כל המטריצה בכל ריצה"
     },
     "serpapi": {
-      "_comment": "Google Flights חי + קישור ישיר להזמנה. 6 חיפושים ביום ≈ 180 בחודש (התוכנית החינמית: 250). בפעם הראשונה: סריקה של כל התאריכים",
+      "_comment": "Google Flights. לוח מחירים לכל התאריכים בחיפוש אחד, ואז פרטים ומוכרים להצעות הזולות. התוכנית החינמית: 250 חיפושים בחודש, מתחלקים שווה בין הימים",
       "minHoursBetweenRuns": 24,
-      "callsPerRun": 4,
-      "primaryOnly": true,
-      "bookingOptionsForTop": 1,
-      "keepInReserve": 150
+      "maxCallsPerDay": 8,
+      "quotaResetDay": 23,
+      "calendarAirports": ["HAN", "SGN"],
+      "primaryOnly": true
     },
     "duffel": {
       "_comment": "מחירים ישירות מחברות התעופה (NDC)",

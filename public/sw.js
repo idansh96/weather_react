@@ -1,5 +1,5 @@
 // Offline support: app shell cached, prices always network-first.
-const CACHE = 'chapes-tisa-v8';
+const CACHE = 'chapes-tisa-v9';
 const SETTINGS = 'chapes-tisa-settings'; // kept across versions: the bell's on/off choice
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'icon.svg', 'icon-192.png', 'apple-touch-icon.png', 'manifest.webmanifest'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL))); self.skipWaiting(); });

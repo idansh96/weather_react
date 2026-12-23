@@ -36,8 +36,9 @@ export const sederOk = (trip, o) => !trip.sederAbroad || (o.departDate <= trip.s
 export const inPreferred = (trip, o) => Boolean(trip.preferred) && o.departDate >= trip.preferred.departFrom && o.returnDate <= trip.preferred.returnTo;
 export const preferredText = (trip) => `${dm(trip.preferred.departFrom)}–${dm(trip.preferred.returnTo)}`;
 export const offerLine = (o) => {
-  const stops = o.maxStops === 0 ? 'ישירה' : `עצירה אחת${o.outbound?.via?.length ? ` (${o.outbound.via.join('/')})` : ''}`;
-  return `${o.origin}→${o.destination} | ${dm(o.departDate)}–${dm(o.returnDate)} (${o.nights} לילות) | ${o.airlines.map(airlineName).join(' + ')} | ${stops}`;
+  const n = o.outbound?.via?.length ? o.outbound.stops : o.maxStops;
+  const stops = `${o.calendar && n > 0 ? 'עד ' : ''}${n === 0 ? 'ישירה' : n === 1 ? 'עצירה אחת' : `${n} עצירות`}${o.outbound?.via?.length ? ` (${o.outbound.via.join('/')})` : ''}`;
+  return [`${o.origin}→${o.destination}`, `${dm(o.departDate)}–${dm(o.returnDate)} (${o.nights} לילות)`, o.airlines.map(airlineName).join(' + '), stops].filter(Boolean).join(' | ');
 };
 
 /** Which combos (and airports) to spend a limited API budget on. */
@@ -98,17 +99,16 @@ export async function run() {
   let serpDue = mode === 'live' && due(serpapi); const duffelDue = mode === 'live' && due(duffel);
   if (duffelDue) pool.lastRun.duffel = nowIso;
   const combos = buildCombos(cfg.trip);
-  // The first time, check every date pair once (if the free monthly quota allows it); afterwards a few per day.
-  const sweepCfg = cfg.providers?.serpapi || {};
-  const unchecked = combos.filter((c) => !pool.lastChecked.serpapi?.[cfg.defaultDestination]?.[c.key]).length;
-  const sweepSize = Math.min(unchecked, serpPerHour - 15);
-  pool.serpSweeps ??= 0; // capped, so a date pair that keeps failing cannot drain the quota
-  const sweep = mode === 'live' && serpapi.enabled() && sweepSize > 0 && pool.serpSweeps < 2 && serpLeft - sweepSize >= (sweepCfg.keepInReserve ?? 150);
-  const serpNeeds = (sweepCfg.callsPerRun ?? 4) + 2 * (sweepCfg.bookingOptionsForTop ?? 1);
+  // Spread the monthly quota evenly over the days that are left until it renews.
+  const serpCfg = cfg.providers?.serpapi || {};
   const force = mode === 'live' && serpapi.enabled() && process.env.FORCE_SCAN === '1';
-  if (force) serpDue = true;
-  if (sweep) { serpDue = true; pool.serpSweeps++; }
-  else if (serpDue && serpLeft != null && serpLeft < serpNeeds) { serpDue = false; console.warn(`[serpapi] skipped: only ${serpLeft} searches left this month`); }
+  const firstScan = !pool.cal?.[cfg.defaultDestination]; // no price calendars yet: do one wide scan
+  const today = new Date(now), reset = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + (today.getUTCDate() >= (serpCfg.quotaResetDay ?? 1) ? 1 : 0), serpCfg.quotaResetDay ?? 1));
+  const daysLeft = Math.max(1, Math.ceil((reset - now) / 864e5));
+  const full = firstScan && serpLeft >= 100;
+  const serpBudget = full ? Math.min(40, serpPerHour) : force ? 12 : Math.min(serpCfg.maxCallsPerDay ?? 8, Math.floor((serpLeft ?? 0) / daysLeft));
+  if (mode === 'live' && serpapi.enabled() && (full || force)) serpDue = true;
+  if (serpDue && (serpLeft == null || serpLeft < serpBudget || serpBudget < 2)) { serpDue = false; console.warn(`[serpapi] skipped: ${serpLeft} searches left for ${daysLeft} days`); }
   if (serpDue) pool.lastRun.serpapi = nowIso;
   const runSeed = new Date(now).toISOString().slice(0, 13); // changes every hour => demo prices move a bit
 
@@ -127,49 +127,9 @@ export async function run() {
     const currentPrices = {};
     for (const e of pool.entries.filter((x) => x.dest === dest.code)) currentPrices[e.combo] = Math.min(currentPrices[e.combo] ?? Infinity, ...e.offer.sources.map((x) => x.price));
 
-    const sCfg = cfg.providers?.serpapi || {};
-    if (serpDue && (isPrimary || !sCfg.primaryOnly)) {
-      const lc = (pool.lastChecked.serpapi ??= {})[dest.code] ??= {};
-      // always re-check the cheapest dates overall and the cheapest inside the preferred dates, then the stalest ones
-      const known = combos.filter((c) => currentPrices[c.key] != null).sort((a, b) => currentPrices[a.key] - currentPrices[b.key]);
-      const asOffer = (c) => ({ departDate: c.depart, returnDate: c.ret });
-      const must = [known.find((c) => inPreferred(cfg.trip, asOffer(c))), known.find((c) => sederOk(cfg.trip, asOffer(c)))]
-        .filter((c, i, all) => c && all.indexOf(c) === i).map((c) => ({ ...c, id: c.key }));
-      const rest = pickTasks({ combos: combos.filter((c) => !must.some((m) => m.key === c.key)), budget: sweep ? sweepSize : (sCfg.callsPerRun ?? 4) - must.length, currentPrices: {}, lastChecked: lc, now });
-      const tasks = sweep ? rest : force ? must : [...must, ...rest];
-      const runOffers = [];
-      const check = async (t) => {
-        try {
-          const r = await serpapi.searchCombo({ cfg, dest, combo: t });
-          for (const o of r.offers) serpapi.keepKnownSellers(o, pool.entries.find((e) => e.provider === 'serpapi' && e.offer.fingerprint === o.fingerprint)?.offer, now);
-          replace('serpapi', dest.code, [t.key], r.offers);
-          runOffers.push(...r.offers);
-          lc[t.id] = nowIso;
-          if (r.insights) insightsByDest[dest.code] = r.insights;
-          console.log(`[serpapi] ${dest.code} ${t.key}: ${r.offers.length} offers${r.offers.length ? `, from ${Math.min(...r.offers.map((o) => o.price))}` : ''}`);
-        } catch (e) { errors.push(`serpapi/${dest.code}/${t.key}: ${e.message}`); }
-      };
-      for (let i = 0; i < tasks.length; i += 4) await Promise.all(tasks.slice(i, i + 4).map(check));
-      // sellers and booking links: the best inside the preferred dates and the best overall (in turns, to save searches)
-      runOffers.sort((a, b) => a.price - b.price);
-      const done = (pool.enrichedAt ??= {});
-      const toEnrich = [['preferred', runOffers.find((o) => inPreferred(cfg.trip, o))], ['overall', runOffers.find((o) => sederOk(cfg.trip, o))]]
-        .filter(([, o], i, all) => o && all.findIndex((x) => x[1] === o) === i)
-        .sort((a, b) => (Date.parse(done[a[0]]) || 0) - (Date.parse(done[b[0]]) || 0))
-        .slice(0, sweep || force ? 2 : sCfg.bookingOptionsForTop ?? 1)
-        .map(([name, o]) => { done[name] = nowIso; return o; });
-      for (const o of toEnrich) {
-        try {
-          await serpapi.enrichWithBookingOptions({ cfg, dest, offer: o });
-          const entry = pool.entries.find((e) => e.provider === 'serpapi' && e.offer.fingerprint === o.fingerprint);
-          if (entry) entry.offer = slim(o);
-        } catch (e) { errors.push(`serpapi-booking/${dest.code}: ${e.message}`); }
-      }
-      if (sweep && toEnrich[0]) {
-        try { console.log(`[serpapi] price basis check: ${JSON.stringify(await serpapi.priceBasisCheck({ cfg, dest, offer: toEnrich[0] }))}`); }
-        catch (e) { console.warn(`[serpapi] price basis check failed: ${e.message}`); }
-      }
-    }
+    if (serpDue && (isPrimary || !serpCfg.primaryOnly)) {
+      await serpapi.scan({ cfg, dest, pool, budget: serpBudget, full, nowIso, errors, scopes: [(o) => inPreferred(cfg.trip, o), (o) => sederOk(cfg.trip, o)] });
+    } else if (serpapi.enabled()) serpapi.applyCalendars({ cfg, dest, pool });
 
     const dCfg = cfg.providers?.duffel || {};
     if (duffelDue && (isPrimary || !dCfg.primaryOnly)) {
@@ -218,7 +178,7 @@ export async function run() {
     for (const o of offers) {
       o.score = score(o, cfg, minDur);
     }
-    offers.sort((a, b) => a.price - b.price);
+    offers.sort((a, b) => a.price - b.price || !!a.calendar - !!b.calendar);
     const matrix = {};
     const bestPerCombo = new Map();
     for (const o of offers) {
@@ -238,8 +198,8 @@ export async function run() {
     const keep = new Map();
     const airlinesPerCombo = {}; // the app picks a top 3 for any dates, so it needs the best few airlines of every date pair
     for (const o of offers) {
-      const set = (airlinesPerCombo[comboKey(o.departDate, o.returnDate)] ??= new Set());
-      if (set.size < 4 && !set.has(o.airlines.join())) { set.add(o.airlines.join()); keep.set(o.fingerprint, o); }
+      const set = (airlinesPerCombo[`${comboKey(o.departDate, o.returnDate)}|${o.maxStops > 1 ? 2 : 1}`] ??= new Set()); // separately for "up to 1" and "up to 2" stops
+      if (set.size < 3 && !set.has(o.airlines.join())) { set.add(o.airlines.join()); keep.set(o.fingerprint, o); }
     }
     for (const o of [...bestPerCombo.values(), ...views.all.top3, ...views.seder.top3, ...(views.preferred?.top3 || []),
       ...[...offers].sort((a, b) => a.score - b.score).slice(0, 15), ...[...sederOffers].sort((a, b) => a.score - b.score).slice(0, 10)]) keep.set(o.fingerprint, o);

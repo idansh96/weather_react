@@ -6,6 +6,7 @@ import { buildCombos, inWindow, addDays } from '../lib/dates.mjs';
 import { mergeOffers, pickTop, score } from '../lib/scoring.mjs';
 import { makeOffer, legFromSegments } from '../providers/common.mjs';
 import { verdict } from '../weekly.mjs';
+import { applyCalendars } from '../providers/serpapi.mjs';
 import { isDue } from '../is-due.mjs';
 import { enabled as duffelEnabled } from '../providers/duffel.mjs';
 
@@ -110,4 +111,15 @@ test('the push key is found even with junk pasted around it, and a wrong one is 
   assert.equal(vapidKeyStatus(key, pub), 'ok');
   assert.match(vapidKeyStatus(pub, pub), /public key/);
   assert.match(vapidKeyStatus(key.slice(1), pub), /42 characters/);
+});
+
+test('price calendars: fill gaps, drop outdated flights, never override a newer search', () => {
+  const cfg = { origin: 'TLV' }, dest = { code: 'VN' }, combo = '2027-04-15|2027-04-29';
+  const detailed = (price, checkedAt) => { const o = offer(price, 'Google Flights', 'QR', '2027-04-15', '2027-04-29'); o.destination = 'HAN'; o.maxStops = 2; return { provider: 'serpapi2', dest: 'VN', combo, checkedAt, offer: o }; };
+  const cal = (price, checkedAt) => ({ VN: { x: { airport: 'HAN', stops: 2, checkedAt, prices: { [combo]: price } } } });
+  const run = (entries, c) => { const pool = { entries, cal: c }; applyCalendars({ cfg, dest, pool }); return pool.entries.map((e) => `${e.provider}:${e.offer.price}`); };
+  assert.deepEqual(run([], cal(3500, '2026-12-23T00:00:00Z')), ['gcal:3500']);
+  assert.deepEqual(run([detailed(3500, '2026-12-22T00:00:00Z')], cal(3500, '2026-12-23T00:00:00Z')), ['serpapi2:3500']);
+  assert.deepEqual(run([detailed(3500, '2026-12-22T00:00:00Z')], cal(4000, '2026-12-23T00:00:00Z')), ['gcal:4000']); // price went up
+  assert.deepEqual(run([detailed(4000, '2026-12-23T00:00:00Z')], cal(3500, '2026-12-22T00:00:00Z')), ['serpapi2:4000']); // the search is newer
 });

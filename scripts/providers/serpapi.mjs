@@ -14,13 +14,31 @@ export async function accountInfo() {
   return { plan: j.plan_name, monthlyPrice: j.plan_monthly_price, perMonth: j.searches_per_month, left: j.total_searches_left, usedThisMonth: j.this_month_usage, perHour: j.account_rate_limit_per_hour };
 }
 
-function baseParams(cfg, dest, combo) {
+const calls = { n: 0 };
+async function query(params) {
+  calls.n++;
+  const j = await fetchJson(`${BASE}?${new URLSearchParams({ ...params, api_key: process.env.SERPAPI_KEY })}`, {}, { retries: 0, timeoutMs: 90000 });
+  if (j.error && !/hasn't returned any results/i.test(j.error)) throw new Error(j.error);
+  return j;
+}
+const common = (cfg) => ({ currency: 'ILS', gl: 'il', hl: 'en', adults: String(cfg.passengers.adults || 1) });
+const STOPS = { 0: '1', 1: '2', 2: '3' }; // our "at most N stops" -> Google's filter value
+
+function baseParams(cfg, dest, combo, stops) {
   return {
-    engine: 'google_flights', departure_id: cfg.origin, arrival_id: dest.airports.join(','),
-    outbound_date: combo.depart, return_date: combo.ret, type: '1', currency: 'ILS', hl: 'en', gl: 'il',
-    adults: String(cfg.passengers.adults || 1),
-    stops: cfg.maxStops <= 0 ? '1' : cfg.maxStops === 1 ? '2' : '3', api_key: process.env.SERPAPI_KEY,
+    engine: 'google_flights', ...common(cfg), departure_id: cfg.origin, arrival_id: dest.airports.join(','),
+    outbound_date: combo.depart, return_date: combo.ret, type: '1', stops: STOPS[stops],
+    show_hidden: 'true', deep_search: 'true', // without these Google leaves many (often the cheapest) flights out
   };
+}
+
+/** One search = the cheapest price for every departure day, for one airport, trip length and stop limit. */
+export async function calendar({ cfg, airport, nights, stops }) {
+  const j = await query({
+    engine: 'google_flights_calendar', ...common(cfg), departure_id: cfg.origin, arrival_id: airport,
+    date_range_start: cfg.trip.departFrom, date_range_end: cfg.trip.departTo, round_trip_days: String(nights), stops: STOPS[stops],
+  });
+  return Object.fromEntries((j.prices || []).filter((p) => p.price && p.return_date).map((p) => [`${p.outbound_date}|${p.return_date}`, Math.round(perAdult(cfg, p.price))]));
 }
 
 const toSegments = (flights) => (flights || []).map((f) => {
@@ -30,19 +48,22 @@ const toSegments = (flights) => (flights || []).map((f) => {
 
 const perAdult = (cfg, total) => total / (cfg.passengers.adults || 1);
 
-export async function searchCombo({ cfg, dest, combo }) {
-  const j = await fetchJson(`${BASE}?${new URLSearchParams(baseParams(cfg, dest, combo))}`);
-  if (j.error && !/hasn't returned any results/i.test(j.error)) throw new Error(j.error);
+/** Every outbound flight for one date pair. `stops` = the most stops allowed in each direction. */
+export async function searchCombo({ cfg, dest, combo, stops }) {
+  const j = await query(baseParams(cfg, dest, combo, stops));
   const all = [...(j.best_flights || []), ...(j.other_flights || [])];
-  const offers = all.filter((f) => f.price && (f.flights?.length || 9) - 1 <= cfg.maxStops).map((f) => {
+  const offers = all.filter((f) => f.price && (f.flights?.length || 9) - 1 <= stops).map((f) => {
     const segs = toSegments(f.flights);
     const outbound = legFromSegments(segs, f.total_duration);
     const o = makeOffer({
       destCode: dest.code, origin: cfg.origin, destination: segs.at(-1)?.to || dest.airports[0],
       departDate: combo.depart, returnDate: combo.ret, price: perAdult(cfg, f.price), airlines: segs.map((s) => s.carrier), outbound,
-      inbound: { stops: outbound.stops, durationMin: outbound.durationMin, via: [], layovers: [], segments: [], estimated: true },
+      inbound: { stops, durationMin: outbound.durationMin, via: [], layovers: [], segments: [], estimated: true },
       source: { provider: name, label: 'Google Flights', kind: 'meta', url: j.search_metadata?.google_flights_url },
     });
+    o.maxStops = stops; // the return flight is not known yet, only that it respects the limit
+    o.stopLimit = stops;
+    o.fingerprint += `|s${stops}`;
     o._departureToken = f.departure_token;
     return o;
   });
@@ -64,22 +85,13 @@ export function keepKnownSellers(offer, prev, now = Date.now()) {
 }
 
 /** 2 extra calls: pick return flight, then fetch booking options (airline vs OTAs). Mutates the offer. */
-/** One extra call: the same search for 1 adult. Confirms that Google's price is the total for all adults. */
-export async function priceBasisCheck({ cfg, dest, offer }) {
-  const one = { ...cfg, passengers: { ...cfg.passengers, adults: 1 } };
-  const { offers } = await searchCombo({ cfg: one, dest, combo: { depart: offer.departDate, ret: offer.returnDate, key: '' } });
-  const same = offers.find((o) => o.fingerprint.split('|')[3] === offer.fingerprint.split('|')[3]);
-  const google = offer.sources.find((s) => s.label === 'Google Flights')?.price ?? offer.price;
-  return { perAdultFromSearchFor2: google, searchFor1: same?.price ?? null };
-}
-
 export async function enrichWithBookingOptions({ cfg, dest, offer }) {
   if (!offer._departureToken) return offer;
   const combo = { depart: offer.departDate, ret: offer.returnDate };
-  const p = { ...baseParams(cfg, dest, combo), departure_token: offer._departureToken };
-  const r = await fetchJson(`${BASE}?${new URLSearchParams(p)}`);
-  const returns = [...(r.best_flights || []), ...(r.other_flights || [])].filter((f) => (f.flights?.length || 9) - 1 <= cfg.maxStops);
-  const back = returns.sort((a, b) => a.price - b.price)[0];
+  const base = baseParams(cfg, dest, combo, offer.stopLimit);
+  const r = await query({ ...base, departure_token: offer._departureToken });
+  const returns = [...(r.best_flights || []), ...(r.other_flights || [])].filter((f) => (f.flights?.length || 9) - 1 <= offer.stopLimit && f.price);
+  const back = returns.sort((a, b) => a.price - b.price || a.total_duration - b.total_duration)[0];
   if (!back) return offer;
   const segs = toSegments(back.flights);
   offer.inbound = legFromSegments(segs, back.total_duration);
@@ -87,7 +99,7 @@ export async function enrichWithBookingOptions({ cfg, dest, offer }) {
   offer.maxStops = Math.max(offer.outbound.stops, offer.inbound.stops);
   offer.airlines = [...new Set([...offer.airlines, ...segs.map((s) => s.carrier)])];
   if (!back.booking_token) return offer;
-  const b = await fetchJson(`${BASE}?${new URLSearchParams({ ...baseParams(cfg, dest, combo), booking_token: back.booking_token })}`);
+  const b = await query({ ...base, booking_token: back.booking_token });
   const googleUrl = b.search_metadata?.google_flights_url || null; // Google Flights page of this exact itinerary
   offer.googleBookingUrl = googleUrl;
   offer.sources = offer.sources.filter((s) => s.label === 'Google Flights'); // sellers are listed afresh below
@@ -102,9 +114,109 @@ export async function enrichWithBookingOptions({ cfg, dest, offer }) {
       url: googleUrl,
       // POSTing this form opens the seller's own page with this exact flight already selected
       booking: req?.url && req?.post_data ? { url: req.url, post: req.post_data } : null,
+      checkedBag: (t.baggage_prices || []).some((x) => /free checked bag/i.test(x)) || null,
       checkedAt: new Date().toISOString(),
     });
   }
   offer.bookingOptionsChecked = new Date().toISOString();
   return offer;
+}
+
+// ---------- the daily scan ----------
+const NIGHTS = (trip) => Array.from({ length: trip.nightsMax - trip.nightsMin + 1 }, (_, i) => trip.nightsMin + i);
+const PROVIDER = { 1: 'serpapi', 2: 'serpapi2' }; // details are kept separately per stop limit
+const googlePrice = (o) => o.sources.find((x) => x.label === 'Google Flights')?.price ?? o.price;
+
+/** Turns the calendars into offers without flight details, and removes detailed offers the newer calendar proves outdated. */
+export function applyCalendars({ cfg, dest, pool }) {
+  const cals = Object.values(pool.cal?.[dest.code] || {});
+  pool.entries = pool.entries.filter((e) => e.dest !== dest.code || (e.provider !== 'gcal' && !(PROVIDER[1] === e.provider || PROVIDER[2] === e.provider ? cals.some((c) =>
+    c.stops === (e.provider === PROVIDER[2] ? 2 : 1) && c.airport === e.offer.destination && Date.parse(c.checkedAt) > Date.parse(e.checkedAt) + 6e4
+    && c.prices[e.combo] && googlePrice(e.offer) < c.prices[e.combo] * 0.985) : false)));
+  for (const c of cals) for (const [combo, price] of Object.entries(c.prices)) {
+    const known = pool.entries.some((e) => e.dest === dest.code && e.combo === combo && e.provider !== 'gcal'
+      && ((e.provider === PROVIDER[c.stops] && Date.parse(e.checkedAt) >= Date.parse(c.checkedAt)) // a full search of these dates is at least as recent
+        || (e.offer.destination === c.airport && e.offer.maxStops <= c.stops && googlePrice(e.offer) <= price * 1.01)));
+    if (known) continue;
+    const [departDate, returnDate] = combo.split('|');
+    const leg = () => ({ stops: c.stops, durationMin: null, via: [], layovers: [], segments: [], estimated: true });
+    const o = makeOffer({ destCode: dest.code, origin: cfg.origin, destination: c.airport, departDate, returnDate, price, airlines: [], outbound: leg(), inbound: leg(),
+      source: { provider: name, label: 'Google Flights', kind: 'meta', url: null, checkedAt: c.checkedAt } });
+    Object.assign(o, { calendar: true, fingerprint: `${c.airport}|${combo}|cal${c.stops}` });
+    pool.entries.push({ provider: 'gcal', dest: dest.code, combo, checkedAt: c.checkedAt, offer: o });
+  }
+}
+
+/** Keeps the cheapest offers of a date pair, at most two per airline combination. */
+function store({ pool, dest, combo, stops, offers, nowIso }) {
+  const provider = PROVIDER[stops];
+  const old = pool.entries.filter((e) => e.provider === provider && e.dest === dest.code && e.combo === combo.key);
+  for (const o of offers) keepKnownSellers(o, old.find((e) => e.offer.fingerprint === o.fingerprint)?.offer);
+  pool.entries = pool.entries.filter((e) => !old.includes(e));
+  const perAirline = {};
+  let n = 0;
+  for (const o of offers) {
+    const a = o.airlines.join();
+    if (n >= 8 || (perAirline[a] || 0) >= 2) continue;
+    perAirline[a] = (perAirline[a] || 0) + 1; n++;
+    pool.entries.push({ provider, dest: dest.code, combo: combo.key, checkedAt: nowIso, offer: o });
+  }
+}
+
+/**
+ * Spends at most `budget` searches: price calendars first (all dates at once), then flight details and
+ * sellers for the cheapest option of every scope that does not have them yet.
+ * scopes: [(offer) => boolean], in order of importance.
+ */
+export async function scan({ cfg, dest, pool, budget, scopes, nowIso, errors, full = false }) {
+  const start = calls.n, used = () => calls.n - start, now = Date.parse(nowIso);
+  const cal = ((pool.cal ??= {})[dest.code] ??= {});
+  const all = [2, 1].flatMap((stops) => NIGHTS(cfg.trip).flatMap((nights) => (cfg.providers.serpapi.calendarAirports || dest.airports).map((airport) => ({ stops, nights, airport, id: `${airport}|${nights}|${stops}` }))));
+  const age = (j) => now - (Date.parse(cal[j.id]?.checkedAt) || 0);
+  const stale = () => all.filter((j) => age(j) > 18 * 36e5).sort((a, b) => age(b) - age(a));
+  const inParallel = async (list, fn) => { for (let i = 0; i < list.length; i += 4) await Promise.all(list.slice(i, i + 4).map(fn)); };
+  const refresh = (jobs) => inParallel(jobs, async (j) => {
+    try {
+      const prices = await calendar({ cfg, ...j });
+      cal[j.id] = { ...j, checkedAt: nowIso, prices };
+      console.log(`[serpapi] calendar ${j.id}: ${Object.keys(prices).length} dates, from ${Math.min(...Object.values(prices))}`);
+    } catch (e) { errors.push(`serpapi-calendar/${j.id}: ${e.message}`); }
+  });
+  await refresh(stale().slice(0, full ? all.length : Math.max(1, budget - 3))); // 3 searches are kept for one flight's details
+  applyCalendars({ cfg, dest, pool });
+
+  const lowest = (o) => Math.min(...o.sources.map((x) => x.price));
+  const mine = () => pool.entries.filter((e) => e.dest === dest.code).map((e) => e.offer).sort((a, b) => lowest(a) - lowest(b));
+  const comboOf = (o) => ({ depart: o.departDate, ret: o.returnDate, key: `${o.departDate}|${o.returnDate}` });
+  const details = async (o, stops, withSellers) => {
+    const combo = comboOf(o);
+    try {
+      const { offers } = await searchCombo({ cfg, dest, combo, stops });
+      offers.sort((a, b) => a.price - b.price || a.totalDurationMin - b.totalDurationMin);
+      store({ pool, dest, combo, stops, offers, nowIso });
+      console.log(`[serpapi] ${combo.key} up to ${stops} stops: ${offers.length} flights${offers[0] ? `, from ${offers[0].price}` : ''}`);
+      if (withSellers && offers[0]) await enrichWithBookingOptions({ cfg, dest, offer: offers[0] });
+    } catch (e) { errors.push(`serpapi/${combo.key}/${stops}: ${e.message}`); }
+  };
+  if (full) { // once: flight details for the cheapest return date of every departure day
+    const best = new Map();
+    for (const o of mine()) if (o.maxStops === 2 && !best.has(o.departDate)) best.set(o.departDate, o);
+    await inParallel([...best.values()].filter((o) => o.calendar).slice(0, Math.max(0, budget - used() - 12)), (o) => details(o, 2, false));
+    applyCalendars({ cfg, dest, pool });
+  }
+  const tried = new Set();
+  for (const stops of [2, 1]) for (const inScope of scopes) {
+    if (used() + 3 > budget) break;
+    const o = mine().find((x) => x.maxStops <= stops && inScope(x));
+    const fresh = o && now - Date.parse(o.bookingOptionsChecked) < 4 * 864e5;
+    if (!o || fresh) continue;
+    const id = `${o.departDate}|${o.returnDate}|${stops}`;
+    if (tried.has(id)) continue;
+    tried.add(id);
+    await details(o, stops, true);
+    applyCalendars({ cfg, dest, pool });
+  }
+  if (budget > used()) { await refresh(stale().slice(0, budget - used())); applyCalendars({ cfg, dest, pool }); }
+  for (const e of pool.entries) delete e.offer._departureToken;
+  console.log(`[serpapi] ${used()} searches used`);
 }
