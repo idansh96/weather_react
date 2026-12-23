@@ -128,7 +128,7 @@ function renderDates() {
     <label><small>${lbl}</small><b class="num">${day(v)}</b><input type="date" id="in-${end}" value="${v}" min="${lo}" max="${hi}" aria-label="${aria}"></label>
     <button data-move="${end}" data-v="1" aria-label="${aria}: יום אחד קדימה" ${v >= hi ? 'disabled' : ''}>+</button></div>`; };
   $('#dates').innerHTML = state.tab === 'trend' ? '' : `<div class="dboxes">${box('from', 'יציאה מ־', 'יציאה לא לפני')}${box('to', 'חזרה עד', 'חזרה לא אחרי')}</div>
-    <div class="seg stops" role="group" aria-label="מספר עצירות">${[[1, 'עד עצירה 1'], [2, 'עד 2 עצירות']].map(([n, t]) => `<button data-stops="${n}" class="${state.stops === n ? 'on' : ''}" aria-pressed="${state.stops === n}">${t}</button>`).join('')}</div>
+    <div class="stops" role="group" aria-label="מספר עצירות">${[[1, 'עד עצירה אחת'], [2, 'עד 2 עצירות']].map(([n, t]) => `<button data-stops="${n}" class="${state.stops === n ? 'on' : ''}" aria-pressed="${state.stops === n}">${t}</button>`).join('')}</div>
     ${isDefaultDates() ? '' : `<button class="reset" data-reset="1">חזרה ל-${dm(defaultDates().from)}–${dm(defaultDates().to)}</button>`}`;
 }
 
@@ -154,7 +154,7 @@ function renderHero() {
   hero.innerHTML = `<div class="hero-line lead">הכי זול בתאריכים שבחרת · נבדק ${ago(sortedSources(o)[0]?.checkedAt)}</div>
     <div class="hero-price"><span class="big num">${ils(o.price)}</span><span class="per">לאדם, הלוך-חזור</span></div>
     <div class="hero-line"><b>${ils(o.price * state.travelers)} ${paxLabel()}</b> · ${day(o.departDate)} עד ${day(o.returnDate)} · ${o.nights} לילות</div>
-    <div class="hero-line">${esc(airlinesText(o))} · ${esc(stopsText(o))}${o.outbound?.durationMin ? ` · ${dur(o.outbound.durationMin)} בהלוך` : ''}</div>
+    <div class="hero-line"><bdi>${esc(airlinesText(o))}</bdi> · ${esc(stopsText(o))}${o.outbound?.durationMin ? ` · ${dur(o.outbound.durationMin)} בהלוך` : ''}</div>
     ${pills.length ? `<div class="pills">${pills.map(([t, c]) => `<span class="pill ${c}">${esc(t)}</span>`).join('')}</div>` : ''}
     ${twoSaves ? `<button class="save" data-stops="2"><span>עם 2 עצירות: <b class="nw num">${ils(two.price)}</b></span><em>לחסוך ${ils(twoSaves)} לאדם ‹</em></button>` : ''}
     ${saves ? `<button class="save" data-range="${any.departDate}|${any.returnDate}"><span>גמישים? <b class="nw">${dm(any.departDate)}–${dm(any.returnDate)}</b> ב-<b class="nw num">${ils(any.price)}</b></span><em>לחסוך ${ils(saves)} לאדם ‹</em></button>` : ''}
@@ -190,7 +190,7 @@ function tabBest() {
         <span class="rank">${i + 1}</span>
         <span class="p num">${ils(o.price)} <small>לאדם</small>${diff}</span>
         <span class="chev">‹</span>
-        <span class="d"><b>${day(o.departDate)} – ${day(o.returnDate)}</b> · ${esc(airlinesOf(o))}</span>
+        <span class="d"><b>${day(o.departDate)} – ${day(o.returnDate)}</b> · <bdi>${esc(airlinesText(o))}</bdi></span>
         <span class="tags">${tags.map(([t, c]) => `<span class="tag-s ${c}">${esc(t)}</span>`).join('')}</span>
       </button></li>`;
     }).join('')}</ol>
@@ -222,7 +222,7 @@ function tabDates() {
   const d = destData(), t = data.trip, o = cheapestOf(state.dest);
   return `${o ? `<div class="result"><div class="muted small">הכי זול בתאריכים שבחרת</div>
       <div><span class="big num">${ils(o.price)}</span> <span class="muted">לאדם · ${ils(o.price * state.travelers)} ${paxLabel()}</span></div>
-      <div class="muted">${day(o.departDate)} עד ${day(o.returnDate)} · ${esc(airlinesText(o))} · ${esc(stopsText(o))}</div>
+      <div class="muted">${day(o.departDate)} עד ${day(o.returnDate)} · <bdi>${esc(airlinesText(o))}</bdi> · ${esc(stopsText(o))}</div>
       <div class="cta-row">${bookCta(o)}<button class="btn ghost" data-open="${esc(o.fingerprint)}">פרטים</button></div></div>`
     : '<div class="result">אין מחיר בתאריכים שבחרת.</div>'}
   <section class="section" style="margin-top:22px">
@@ -295,7 +295,7 @@ function openSheet(fp) {
   $('#sheet').innerHTML = `<div class="grab"></div>
     <div class="sheet-head"><div>
       <div class="big num">${ils(o.price)} <span class="muted" style="font-size:16px;font-weight:500">לאדם</span></div>
-      <div class="muted">${ils(o.price * state.travelers)} ${paxLabel()} · ${o.nights} לילות · ${esc(airlinesText(o))}</div>
+      <div class="muted">${ils(o.price * state.travelers)} ${paxLabel()} · ${o.nights} לילות · <bdi>${esc(airlinesText(o))}</bdi></div>
     </div><button class="close" data-close="1" aria-label="סגירה">✕</button></div>
     ${legHtml('הלוך', o.outbound, o.departDate)}${legHtml('חזור', o.inbound, o.returnDate)}
     <div class="sellers"><h3 style="font-size:15px;margin:0 0 4px">השוואת ספקים (${src.length})</h3>
