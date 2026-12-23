@@ -4,7 +4,12 @@
 import { makeOffer, legFromSegments, fetchJson, fxToIls } from './common.mjs';
 
 export const name = 'duffel';
-export const enabled = () => Boolean(process.env.DUFFEL_TOKEN);
+// Duffel test tokens (duffel_test_...) return made-up airlines and prices, which must never appear as real offers.
+export const enabled = () => {
+  const token = process.env.DUFFEL_TOKEN;
+  if (token?.startsWith('duffel_test_')) { console.warn('[duffel] ignored: DUFFEL_TOKEN is a test token, a live token is needed'); return false; }
+  return Boolean(token);
+};
 
 const isoDurationToMin = (d) => {
   const m = /P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?/.exec(d || '');

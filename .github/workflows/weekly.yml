@@ -2,8 +2,17 @@ name: Weekly Thursday reminder
 
 on:
   schedule:
-    - cron: '23 6 * * 4'   # Thursday 06:23 UTC = 08:23 (winter) / 09:23 (summer) Israel time
+    # Thursday from 06:23 UTC = 08:23 (winter) / 09:23 (summer) Israel time. Several attempts because
+    # GitHub may drop one; state/weekly.json makes sure only one reminder is sent per Thursday.
+    - cron: '23 6-14 * * 4'
   workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: weekly
+  cancel-in-progress: false
 
 jobs:
   remind:
@@ -29,3 +38,14 @@ jobs:
           TWILIO_TO: ${{ secrets.TWILIO_TO }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          EVENT: ${{ github.event_name }}
+      - name: Remember that this week's reminder was sent
+        run: |
+          [ -f state/weekly.json ] || exit 0
+          git config user.name "flight-hunter-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add state/weekly.json
+          git diff --cached --quiet && exit 0
+          git commit -m "data: weekly reminder sent"
+          for i in 1 2 3; do git pull --rebase origin "${GITHUB_REF_NAME}" && git push && exit 0; sleep 5; done
+          exit 1

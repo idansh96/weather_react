@@ -214,7 +214,7 @@ function tabDates() {
 }
 
 function sparkline(points) {
-  if (points.length < 2) return '<p class="sub">הגרף יתמלא עם כל סריקה (כל 4 שעות).</p>';
+  if (points.length < 2) return '<p class="sub">הגרף יתמלא עם כל סריקה (כמה פעמים ביום).</p>';
   const w = 320, h = 90, ps = points.map((p) => p.price), lo = Math.min(...ps), hi = Math.max(...ps), span = hi - lo || 1;
   const xy = points.map((p, i) => `${((i / (points.length - 1)) * w).toFixed(1)},${(h - 8 - ((p.price - lo) / span) * (h - 16)).toFixed(1)}`).join(' ');
   return `<svg viewBox="0 0 ${w} ${h}" class="spark" preserveAspectRatio="none" aria-label="גרף מחיר"><polyline points="${xy}" fill="none" stroke="currentColor" stroke-width="3" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"/></svg>

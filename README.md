@@ -7,7 +7,7 @@
 ## איך זה עובד
 
 ```
- GitHub Actions (כל 4 שעות, חינם)                         הנייד שלך
+ GitHub Actions (כל 4-6 שעות, חינם)                         הנייד שלך
  ┌──────────────────────────────────────────┐            ┌──────────────────────┐
  │ scripts/search.mjs                       │            │ GitHub Pages (PWA)    │
  │  ├─ Aviasales/Travelpayouts – כל המטריצה │  latest    │  • הכי זול           │

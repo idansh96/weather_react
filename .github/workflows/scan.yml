@@ -2,7 +2,9 @@ name: Scan flight prices
 
 on:
   schedule:
-    - cron: '17 */4 * * *'   # every 4 hours
+    # GitHub often delays or drops scheduled runs. Try every hour; the `due` job below lets a
+    # real scan through only when the last one is at least ~4 hours old.
+    - cron: '41 * * * *'
   push:
     paths: ['public/**', 'scripts/**', 'config.json', '!public/data/**']
   workflow_dispatch:
@@ -22,7 +24,20 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  due:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: check
+        run: node scripts/is-due.mjs >> "$GITHUB_OUTPUT"
+        env:
+          EVENT: ${{ github.event_name }}
   scan:
+    needs: due
+    if: needs.due.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:

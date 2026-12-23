@@ -4,6 +4,8 @@ import { buildCombos, inWindow, addDays } from '../lib/dates.mjs';
 import { mergeOffers, pickTop, score } from '../lib/scoring.mjs';
 import { makeOffer, legFromSegments } from '../providers/common.mjs';
 import { verdict } from '../weekly.mjs';
+import { isDue } from '../is-due.mjs';
+import { enabled as duffelEnabled } from '../providers/duffel.mjs';
 
 const trip = { departFrom: '2027-04-12', departTo: '2027-04-23', nightsMin: 14, nightsMax: 16 };
 const leg = (from, to, date, carrier, via) => legFromSegments(via
@@ -80,4 +82,20 @@ test('encrypted push subscriptions round-trip', async () => {
   const blob = encryptSubscriptions(json, 'k1');
   assert.equal(decryptSubscriptions(blob, 'k1'), json);
   assert.throws(() => decryptSubscriptions(blob, 'other-key'));
+});
+
+test('hourly scan attempts run only when the last scan is old enough', () => {
+  const now = Date.parse('2026-12-23T12:00:00Z');
+  assert.equal(isDue('schedule', '2026-12-23T10:00:00Z', now), false);
+  assert.equal(isDue('schedule', '2026-12-23T08:00:00Z', now), true);
+  assert.equal(isDue('schedule', undefined, now), true);
+  assert.equal(isDue('push', '2026-12-23T11:59:00Z', now), true);
+});
+
+test('a Duffel test token never counts as a live price source', () => {
+  process.env.DUFFEL_TOKEN = 'duffel_test_x';
+  assert.equal(duffelEnabled(), false);
+  process.env.DUFFEL_TOKEN = 'duffel_live_x';
+  assert.equal(duffelEnabled(), true);
+  delete process.env.DUFFEL_TOKEN;
 });
