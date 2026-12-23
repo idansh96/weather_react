@@ -1,6 +1,7 @@
 // Deep links to search engines and airline websites so every price can be checked / booked by hand.
 
 export const AIRLINES = {
+  LO: { name: 'LOT', url: 'https://www.lot.com/' },
   LY: { name: 'El Al', url: 'https://www.elal.com/he-il/' },
   IZ: { name: 'Arkia', url: 'https://www.arkia.co.il/' },
   '6H': { name: 'Israir', url: 'https://www.israir.co.il/' },
@@ -33,8 +34,15 @@ export const AIRLINES = {
   AK: { name: 'AirAsia', url: 'https://www.airasia.com/' },
 };
 
+// names of airlines that are not in the list above, as reported by the price sources
+const learned = {};
+export function learnAirlines(offers) {
+  for (const o of offers) for (const s of [...(o.outbound?.segments || []), ...(o.inbound?.segments || [])]) if (s.carrier && s.airlineName && !AIRLINES[s.carrier]) learned[s.carrier] = { name: s.airlineName };
+}
+export const allAirlines = () => ({ ...AIRLINES, ...learned });
+
 export function airlineName(code) {
-  return AIRLINES[code]?.name || code;
+  return AIRLINES[code]?.name || learned[code]?.name || code;
 }
 
 const yymmdd = (iso) => iso.slice(2).replaceAll('-', '');

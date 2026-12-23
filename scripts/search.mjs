@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { buildCombos, comboKey } from './lib/dates.mjs';
 import { score, pickTop, mergeOffers } from './lib/scoring.mjs';
-import { AIRLINES, airlineName } from './lib/links.mjs';
+import { allAirlines, airlineName, learnAirlines } from './lib/links.mjs';
 import { readJson, writeJson, ilsFmt } from './lib/store.mjs';
 import { notify, configuredChannels } from './lib/notify.mjs';
 import * as travelpayouts from './providers/travelpayouts.mjs';
@@ -21,7 +21,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const DATA = join(ROOT, 'public', 'data');
 const STATE = join(ROOT, 'state'); // not deployed: raw quotes pool + price history
 const args = new Set(process.argv.slice(2));
-const LIVE_MAX_AGE_H = 96; // forget live quotes older than 4 days
+const LIVE_MAX_AGE_H = 240; // forget live quotes older than 10 days (every date pair is re-checked within ~9)
 
 export const appUrl = () => process.env.APP_URL || (process.env.GITHUB_REPOSITORY
   ? `https://${process.env.GITHUB_REPOSITORY.split('/')[0].toLowerCase()}.github.io/${process.env.GITHUB_REPOSITORY.split('/')[1]}/`
@@ -42,9 +42,9 @@ function pickTasks({ combos, airports, budget, currentPrices, lastChecked, now }
   const units = airports ? combos.flatMap((c) => airports.map((a) => ({ ...c, airport: a, id: `${c.key}|${a}` }))) : combos.map((c) => ({ ...c, id: c.key }));
   const fresh = (u) => lastChecked[u.id] && now - Date.parse(lastChecked[u.id]) < 12 * 3600e3;
   const chosen = [];
-  // half the budget: re-check the cheapest known combos (they are the ones that matter)
+  // a third of the budget: re-check the cheapest known combos (they are the ones that matter)
   const byPrice = units.filter((u) => !fresh(u) && currentPrices[u.key] != null).sort((a, b) => currentPrices[a.key] - currentPrices[b.key]);
-  for (const u of byPrice) { if (chosen.length >= Math.ceil(budget / 2)) break; chosen.push(u); }
+  for (const u of byPrice) { if (chosen.length >= Math.ceil(budget / 3)) break; chosen.push(u); }
   // the rest: the stalest / never-checked combos, so over a few days the whole window is covered
   const byAge = units.filter((u) => !chosen.includes(u)).sort((a, b) => (Date.parse(lastChecked[a.id] || 0) || 0) - (Date.parse(lastChecked[b.id] || 0) || 0));
   for (const u of byAge) { if (chosen.length >= budget) break; chosen.push(u); }
@@ -67,7 +67,7 @@ export async function run() {
   console.log(`mode=${mode} providers=${mode === 'demo' ? 'demo' : liveProviders.map((p) => p.name).join(',')}`);
 
   if (history.mode !== mode) { // switching demo<->live: start clean so demo prices never pollute real alerts
-    pool.entries = []; pool.lastChecked = {}; history.dests = {}; history.mode = mode;
+    pool.entries = []; pool.lastChecked = {}; pool.lastRun = {}; pool.serpSweeps = 0; history.dests = {}; history.mode = mode;
   }
   const replace = (provider, destCode, comboKeys, offers) => {
     const keys = comboKeys ? new Set(comboKeys) : null;
@@ -87,14 +87,24 @@ export async function run() {
     const h = cfg.providers?.[p.name]?.minHoursBetweenRuns ?? 0;
     return p.enabled() && (!pool.lastRun[p.name] || now - Date.parse(pool.lastRun[p.name]) >= (h - 0.25) * 3600e3);
   };
-  const serpDue = mode === 'live' && due(serpapi), duffelDue = mode === 'live' && due(duffel);
-  if (serpDue) pool.lastRun.serpapi = nowIso;
-  if (duffelDue) pool.lastRun.duffel = nowIso;
+  let serpLeft = null, serpPerHour = Infinity; // searches left this month / allowed per hour
   if (mode === 'live' && serpapi.enabled()) {
-    try { console.log(`[serpapi] account ${JSON.stringify(await serpapi.accountInfo())}`); }
+    try { const acc = await serpapi.accountInfo(); serpLeft = acc.left ?? 0; serpPerHour = acc.perHour || Infinity; console.log(`[serpapi] account ${JSON.stringify(acc)}`); }
     catch (e) { console.warn(`[serpapi] account check failed: ${e.message.replaceAll(process.env.SERPAPI_KEY, '***')}`); }
   }
+  let serpDue = mode === 'live' && due(serpapi); const duffelDue = mode === 'live' && due(duffel);
+  if (duffelDue) pool.lastRun.duffel = nowIso;
   const combos = buildCombos(cfg.trip);
+  // The first time, check every date pair once (if the free monthly quota allows it); afterwards a few per day.
+  const sweepCfg = cfg.providers?.serpapi || {};
+  const unchecked = combos.filter((c) => !pool.lastChecked.serpapi?.[cfg.defaultDestination]?.[c.key]).length;
+  const sweepSize = Math.min(unchecked, serpPerHour - 15);
+  pool.serpSweeps ??= 0; // capped, so a date pair that keeps failing cannot drain the quota
+  const sweep = mode === 'live' && serpapi.enabled() && sweepSize > 0 && pool.serpSweeps < 2 && serpLeft - sweepSize >= (sweepCfg.keepInReserve ?? 150);
+  const serpNeeds = (sweepCfg.callsPerRun ?? 4) + 2 * (sweepCfg.bookingOptionsForTop ?? 1);
+  if (sweep) { serpDue = true; pool.serpSweeps++; }
+  else if (serpDue && serpLeft != null && serpLeft < serpNeeds) { serpDue = false; console.warn(`[serpapi] skipped: only ${serpLeft} searches left this month`); }
+  if (serpDue) pool.lastRun.serpapi = nowIso;
   const runSeed = new Date(now).toISOString().slice(0, 13); // changes every hour => demo prices move a bit
 
   for (const dest of cfg.destinations.filter((d) => d.enabled)) {
@@ -115,24 +125,35 @@ export async function run() {
     const sCfg = cfg.providers?.serpapi || {};
     if (serpDue && (isPrimary || !sCfg.primaryOnly)) {
       const lc = (pool.lastChecked.serpapi ??= {})[dest.code] ??= {};
-      const tasks = pickTasks({ combos, budget: sCfg.callsPerRun ?? 4, currentPrices, lastChecked: lc, now });
+      const tasks = pickTasks({ combos, budget: sweep && isPrimary ? sweepSize : sCfg.callsPerRun ?? 4, currentPrices, lastChecked: lc, now });
       const runOffers = [];
-      for (const t of tasks) {
+      const check = async (t) => {
         try {
           const r = await serpapi.searchCombo({ cfg, dest, combo: t });
           replace('serpapi', dest.code, [t.key], r.offers);
           runOffers.push(...r.offers);
           lc[t.id] = nowIso;
           if (r.insights) insightsByDest[dest.code] = r.insights;
-          console.log(`[serpapi] ${dest.code} ${t.key}: ${r.offers.length} offers`);
+          console.log(`[serpapi] ${dest.code} ${t.key}: ${r.offers.length} offers${r.offers.length ? `, from ${Math.min(...r.offers.map((o) => o.price))}` : ''}`);
         } catch (e) { errors.push(`serpapi/${dest.code}/${t.key}: ${e.message}`); }
-      }
-      for (const o of runOffers.sort((a, b) => a.price - b.price).slice(0, sCfg.bookingOptionsForTop ?? 1)) {
+      };
+      for (let i = 0; i < tasks.length; i += 4) await Promise.all(tasks.slice(i, i + 4).map(check));
+      // sellers and booking links for the cheapest different options, Seder-abroad ones first
+      const seen = new Set();
+      const toEnrich = runOffers.sort((a, b) => sederOk(cfg.trip, b) - sederOk(cfg.trip, a) || a.price - b.price).filter((o) => {
+        const k = `${o.departDate}|${o.returnDate}|${o.airlines.join()}`;
+        return !seen.has(k) && seen.add(k);
+      }).slice(0, sweep ? 5 : sCfg.bookingOptionsForTop ?? 1);
+      for (const o of toEnrich) {
         try {
           await serpapi.enrichWithBookingOptions({ cfg, dest, offer: o });
           const entry = pool.entries.find((e) => e.provider === 'serpapi' && e.offer.fingerprint === o.fingerprint);
           if (entry) entry.offer = slim(o);
         } catch (e) { errors.push(`serpapi-booking/${dest.code}: ${e.message}`); }
+      }
+      if (sweep && toEnrich[0]) {
+        try { console.log(`[serpapi] price basis check: ${JSON.stringify(await serpapi.priceBasisCheck({ cfg, dest, offer: toEnrich[0] }))}`); }
+        catch (e) { console.warn(`[serpapi] price basis check failed: ${e.message}`); }
       }
     }
 
@@ -162,12 +183,13 @@ export async function run() {
   pool.entries = pool.entries.filter((e) => ['travelpayouts', 'demo'].includes(e.provider) || now - Date.parse(e.checkedAt) < LIVE_MAX_AGE_H * 3600e3);
 
   // ---------- build the app data ----------
+  learnAirlines(pool.entries.map((e) => e.offer));
   const latest = {
     generatedAt: nowIso, mode, appUrl: appUrl(),
     providers: mode === 'demo' ? ['demo'] : liveProviders.map((p) => p.name),
     channels: configuredChannels(),
     origin: cfg.origin, currency: cfg.currency, passengers: cfg.passengers, maxStops: cfg.maxStops, trip: cfg.trip,
-    defaultDestination: cfg.defaultDestination, airlines: AIRLINES,
+    defaultDestination: cfg.defaultDestination, airlines: allAirlines(),
     priceBasis: 'adult', defaultTravelers: cfg.display?.defaultTravelers || 2,
     repo: process.env.GITHUB_REPOSITORY || null, vapidPublicKey: cfg.push?.vapidPublicKey || null,
     destinations: {}, errors: errors.slice(0, 20),

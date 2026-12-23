@@ -97,11 +97,12 @@
       "_comment": "סריקה רחבה וזולה (Aviasales) – כל המטריצה בכל ריצה"
     },
     "serpapi": {
-      "_comment": "Google Flights חי + קישור ישיר להזמנה. ~9 קריאות כל 30 שעות ≈ 220 בחודש (התוכנית החינמית: 250)",
-      "minHoursBetweenRuns": 30,
-      "callsPerRun": 3,
+      "_comment": "Google Flights חי + קישור ישיר להזמנה. 8 חיפושים ביום ≈ 240 בחודש (התוכנית החינמית: 250). בפעם הראשונה: סריקה של כל התאריכים",
+      "minHoursBetweenRuns": 24,
+      "callsPerRun": 6,
       "primaryOnly": true,
-      "bookingOptionsForTop": 3
+      "bookingOptionsForTop": 1,
+      "keepInReserve": 150
     },
     "duffel": {
       "_comment": "מחירים ישירות מחברות התעופה (NDC)",

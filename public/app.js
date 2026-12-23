@@ -51,7 +51,7 @@ function otherSites(o) {
     ['Kayak', `https://www.kayak.com/flights/${O}-${D}/${d}/${r}/${a}adults?sort=price_a`],
     ['Momondo', `https://www.momondo.com/flight-search/${O}-${D}/${d}/${r}/${a}adults?sort=price_a`],
   ];
-  for (const c of new Set(o.airlines)) if (data.airlines?.[c]) links.push([`אתר ${data.airlines[c].name}`, data.airlines[c].url]);
+  for (const c of new Set(o.airlines)) if (data.airlines?.[c]?.url) links.push([`אתר ${data.airlines[c].name}`, data.airlines[c].url]);
   return links;
 }
 /** The click that opens this exact flight at a seller (POST form for Google's seller links). */

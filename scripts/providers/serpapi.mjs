@@ -11,7 +11,7 @@ const BASE = 'https://serpapi.com/search.json';
 /** Plan and remaining quota (Account API; does not use up a search). Logs are public: never log the email or the key. */
 export async function accountInfo() {
   const j = await fetchJson(`https://serpapi.com/account.json?${new URLSearchParams({ api_key: process.env.SERPAPI_KEY })}`, {}, { retries: 1, timeoutMs: 15000 });
-  return { plan: j.plan_name, monthlyPrice: j.plan_monthly_price, perMonth: j.searches_per_month, left: j.total_searches_left, usedThisMonth: j.this_month_usage };
+  return { plan: j.plan_name, monthlyPrice: j.plan_monthly_price, perMonth: j.searches_per_month, left: j.total_searches_left, usedThisMonth: j.this_month_usage, perHour: j.account_rate_limit_per_hour };
 }
 
 function baseParams(cfg, dest, combo) {
@@ -32,7 +32,7 @@ const perAdult = (cfg, total) => total / (cfg.passengers.adults || 1);
 
 export async function searchCombo({ cfg, dest, combo }) {
   const j = await fetchJson(`${BASE}?${new URLSearchParams(baseParams(cfg, dest, combo))}`);
-  if (j.error) throw new Error(j.error);
+  if (j.error && !/hasn't returned any results/i.test(j.error)) throw new Error(j.error);
   const all = [...(j.best_flights || []), ...(j.other_flights || [])];
   const offers = all.filter((f) => f.price && (f.flights?.length || 9) - 1 <= cfg.maxStops).map((f) => {
     const segs = toSegments(f.flights);
@@ -52,6 +52,15 @@ export async function searchCombo({ cfg, dest, combo }) {
 }
 
 /** 2 extra calls: pick return flight, then fetch booking options (airline vs OTAs). Mutates the offer. */
+/** One extra call: the same search for 1 adult. Confirms that Google's price is the total for all adults. */
+export async function priceBasisCheck({ cfg, dest, offer }) {
+  const one = { ...cfg, passengers: { ...cfg.passengers, adults: 1 } };
+  const { offers } = await searchCombo({ cfg: one, dest, combo: { depart: offer.departDate, ret: offer.returnDate, key: '' } });
+  const same = offers.find((o) => o.fingerprint.split('|')[3] === offer.fingerprint.split('|')[3]);
+  const google = offer.sources.find((s) => s.label === 'Google Flights')?.price ?? offer.price;
+  return { perAdultFromSearchFor2: google, searchFor1: same?.price ?? null };
+}
+
 export async function enrichWithBookingOptions({ cfg, dest, offer }) {
   if (!offer._departureToken) return offer;
   const combo = { depart: offer.departDate, ret: offer.returnDate };
