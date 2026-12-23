@@ -12,6 +12,11 @@
     "departTo": "2027-04-23",
     "nightsMin": 14,
     "nightsMax": 16,
+    "preferred": {
+      "_comment": "התאריכים שמוצגים כברירת מחדל ושיש עליהם מעקב מחיר נפרד: יציאה לא לפני, חזרה לא אחרי",
+      "departFrom": "2027-04-15",
+      "returnTo": "2027-05-01"
+    },
     "holidayStart": "2027-04-21",
     "holidayEnd": "2027-04-28",
     "sederAbroad": {
@@ -97,9 +102,9 @@
       "_comment": "סריקה רחבה וזולה (Aviasales) – כל המטריצה בכל ריצה"
     },
     "serpapi": {
-      "_comment": "Google Flights חי + קישור ישיר להזמנה. 8 חיפושים ביום ≈ 240 בחודש (התוכנית החינמית: 250). בפעם הראשונה: סריקה של כל התאריכים",
+      "_comment": "Google Flights חי + קישור ישיר להזמנה. 6 חיפושים ביום ≈ 180 בחודש (התוכנית החינמית: 250). בפעם הראשונה: סריקה של כל התאריכים",
       "minHoursBetweenRuns": 24,
-      "callsPerRun": 6,
+      "callsPerRun": 4,
       "primaryOnly": true,
       "bookingOptionsForTop": 1,
       "keepInReserve": 150

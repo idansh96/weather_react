@@ -12,22 +12,43 @@ const day = (iso) => `${wd(iso)} ${dm(iso)}`;
 const dur = (min) => (min ? `${Math.floor(min / 60)} שע׳${min % 60 ? ` ${min % 60} דק׳` : ''}` : '');
 const key = (d, r) => `${d}|${r}`;
 const KIND = { airline: 'חברת התעופה', ota: 'סוכנות', meta: 'מנוע חיפוש' };
-const CITY = { TLV: 'תל אביב', SGN: 'הו צ׳י מין', HAN: 'האנוי', DAD: 'דה נאנג', BKK: 'בנגקוק', HKT: 'פוקט', MNL: 'מנילה', CEB: 'סבו', DPS: 'באלי', CMB: 'קולומבו', NRT: 'טוקיו', HND: 'טוקיו', KIX: 'אוסקה', IST: 'איסטנבול', DXB: 'דובאי', AUH: 'אבו דאבי', DEL: 'דלהי', TAS: 'טשקנט', ICN: 'סיאול', DOH: 'דוחא', ALA: 'אלמטי', SIN: 'סינגפור', HKG: 'הונג קונג', ADD: 'אדיס אבבה', BAH: 'בחריין', MCT: 'מוסקט', BOM: 'מומבאי', KUL: 'קואלה לומפור' };
+const CITY = { TLV: 'תל אביב', SGN: 'הו צ׳י מין', HAN: 'האנוי', DAD: 'דה נאנג', BKK: 'בנגקוק', HKT: 'פוקט', MNL: 'מנילה', CEB: 'סבו', DPS: 'באלי', CMB: 'קולומבו', NRT: 'טוקיו', HND: 'טוקיו', KIX: 'אוסקה', IST: 'איסטנבול', DXB: 'דובאי', AUH: 'אבו דאבי', DEL: 'דלהי', TAS: 'טשקנט', ICN: 'סיאול', DOH: 'דוחא', ALA: 'אלמטי', SIN: 'סינגפור', HKG: 'הונג קונג', ADD: 'אדיס אבבה', BAH: 'בחריין', MCT: 'מוסקט', BOM: 'מומבאי', KUL: 'קואלה לומפור', WAW: 'ורשה', LHR: 'לונדון', CDG: 'פריז', FRA: 'פרנקפורט', MUC: 'מינכן', VIE: 'וינה', ZRH: 'ציריך', FCO: 'רומא', ATH: 'אתונה', LCA: 'לרנקה', BUD: 'בודפשט', PRG: 'פראג', AMS: 'אמסטרדם', BRU: 'בריסל', CPH: 'קופנהגן', HEL: 'הלסינקי', MAD: 'מדריד', SOF: 'סופיה', OTP: 'בוקרשט', TBS: 'טביליסי', GYD: 'באקו', AMM: 'עמאן', CAI: 'קהיר', RUH: 'ריאד', JED: 'ג׳דה', SAW: 'איסטנבול', PEK: 'בייג׳ינג', PVG: 'שנגחאי', CAN: 'גואנגג׳ואו', TPE: 'טאיפיי', CMN: 'קזבלנקה' };
 
 let data = null;
-const state = { dest: null, depart: null, ret: null, flex: 2, travelers: 2, seder: true, tab: 'best' };
+// from / to: leave no earlier than `from`, be back no later than `to`
+const state = { dest: null, from: null, to: null, travelers: 2, seder: true, tab: 'best', bell: 'none' };
 const store = { get: (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
 
 const sederRule = () => data.trip.sederAbroad;
 const sederOk = (d, r) => !state.seder || !sederRule() || (d <= sederRule().lastDeparture && r >= sederRule().firstReturn);
 const destData = () => data.destinations[state.dest];
 const byFp = (fp) => destData().offers.find((o) => o.fingerprint === fp);
-const viewOf = (code) => { const d = data.destinations[code]; return (state.seder && d.views?.seder?.cheapestFp ? d.views.seder : d.views?.all) || { cheapestFp: d.cheapestFp, top3Fp: d.top3Fp }; };
-const cheapestOf = (code) => { const d = data.destinations[code]; const fp = viewOf(code).cheapestFp; return d.offers.find((o) => o.fingerprint === fp); };
+const limits = () => { const t = data.trip; return { from: [t.departFrom, t.departTo], to: [addDays(t.departFrom, t.nightsMin), addDays(t.departTo, t.nightsMax)] }; };
+const defaultDates = () => { const p = data.trip.preferred, l = limits(); return p ? { from: p.departFrom, to: p.returnTo } : { from: l.from[0], to: l.to[1] }; };
+const isDefaultDates = () => state.from === defaultDates().from && state.to === defaultDates().to;
+const inDates = (o, all) => (all || (o.departDate >= state.from && o.returnDate <= state.to)) && sederOk(o.departDate, o.returnDate);
+/** Offers for the chosen dates, cheapest first (all = ignore the chosen dates). */
+const offersOf = (code, all = false) => data.destinations[code].offers.filter((o) => inDates(o, all)).sort((a, b) => a.price - b.price);
+const cheapestOf = (code, all = false) => offersOf(code, all)[0];
+/** Three attractive offers: a different airline each time when possible. */
+function top3Of(code) {
+  const sorted = offersOf(code).sort((a, b) => a.score - b.score), out = [], airlines = new Set(), seen = new Set();
+  for (const o of sorted) { const a = o.airlines.join(); if (out.length < 3 && !airlines.has(a)) { airlines.add(a); seen.add(`${o.departDate}${o.returnDate}${a}`); out.push(o); } }
+  for (const o of sorted) { const k = `${o.departDate}${o.returnDate}${o.airlines.join()}`; if (out.length < 3 && !seen.has(k)) { seen.add(k); out.push(o); } }
+  return out.sort((a, b) => a.score - b.score);
+}
+/** Moves one end of the range; the other end follows when the trip would become too short. */
+function setDates(end, value) {
+  const l = limits(), clamp = (v, [lo, hi]) => (v < lo ? lo : v > hi ? hi : v), n = data.trip.nightsMin;
+  state[end] = clamp(value, l[end]);
+  if (diffDays(state.from, state.to) < n) {
+    if (end === 'from') state.to = clamp(addDays(state.from, n), l.to); else state.from = clamp(addDays(state.to, -n), l.from);
+  }
+}
 const airlineName = (c) => data.airlines?.[c]?.name || c;
 const airlinesOf = (o) => [...new Set(o.airlines)].map(airlineName).join(' + ');
 const paxLabel = () => (state.travelers === 2 ? 'לזוג' : `ל-${state.travelers} נוסעים`);
-const stopsText = (o) => (o.maxStops === 0 ? 'ישירה' : `עצירה אחת${o.outbound?.via?.[0] ? ` ב${CITY[o.outbound.via[0]] || o.outbound.via[0]}` : ''}`);
+const stopsText = (o) => (o.maxStops === 0 ? 'ישירה' : `עצירה אחת${o.outbound?.via?.[0] ? ` ב${CITY[o.outbound.via[0]] || `-\u2068${o.outbound.via[0]}\u2069`}` : ''}`);
 const sortedSources = (o) => [...o.sources].sort((a, b) => a.price - b.price);
 
 function ago(iso) {
@@ -88,25 +109,42 @@ function renderDests() {
   const min = Math.min(...prices);
   $('#dests').innerHTML = codes.map((c, i) => {
     const d = data.destinations[c];
-    return `<button class="dest ${c === state.dest ? 'on' : ''}" data-dest="${c}"><b>${d.flag} ${esc(d.name)}</b><small>${prices[i] < Infinity ? `${ils(prices[i])}${prices[i] === min && codes.length > 1 ? ' · <span class="tag">הכי זול</span>' : ''}` : '—'}</small></button>`;
+    return `<button class="dest ${c === state.dest ? 'on' : ''}" data-dest="${c}"><b>${d.flag} ${esc(d.name)}</b><small>${prices[i] < Infinity ? `${ils(prices[i])}${prices[i] === min && prices.filter(Number.isFinite).length > 1 ? ' · <span class="tag">הכי זול</span>' : ''}` : '—'}</small></button>`;
   }).join('');
+}
+
+function renderDates() {
+  const box = (end, lbl, aria) => { const [lo, hi] = limits()[end], v = state[end]; return `<div class="dbox"><button data-move="${end}" data-v="-1" aria-label="${aria}: יום אחד אחורה" ${v <= lo ? 'disabled' : ''}>−</button>
+    <label><small>${lbl}</small><b class="num">${day(v)}</b><input type="date" id="in-${end}" value="${v}" min="${lo}" max="${hi}" aria-label="${aria}"></label>
+    <button data-move="${end}" data-v="1" aria-label="${aria}: יום אחד קדימה" ${v >= hi ? 'disabled' : ''}>+</button></div>`; };
+  $('#dates').innerHTML = state.tab === 'trend' ? '' : `<div class="dboxes">${box('from', 'יציאה מ־', 'יציאה לא לפני')}${box('to', 'חזרה עד', 'חזרה לא אחרי')}</div>
+    ${isDefaultDates() ? '' : `<button class="reset" data-reset="1">חזרה ל-${dm(defaultDates().from)}–${dm(defaultDates().to)}</button>`}`;
 }
 
 function renderHero() {
   const d = destData(), hero = $('#hero');
   if (state.tab !== 'best') { hero.innerHTML = ''; return; }
-  const o = cheapestOf(state.dest);
-  if (!o) { hero.innerHTML = `<div class="hero-line">לא נמצאו עדיין טיסות עם עד עצירה אחת ל${esc(d.name)}.</div>`; return; }
+  const o = cheapestOf(state.dest), any = cheapestOf(state.dest, true);
+  if (!o) {
+    const blockedBySeder = state.seder && sederRule() && d.offers.some((x) => x.departDate >= state.from && x.returnDate <= state.to);
+    hero.innerHTML = `<div class="hero-line">${!d.offers.length ? `עוד אין מחירים ל${esc(d.name)}.`
+      : blockedBySeder ? 'בתאריכים האלה לא תהיו בחו״ל בליל הסדר.' : `לא נמצאה טיסה עם עד עצירה אחת בתאריכים האלה.`}</div>
+      <div class="cta-row">${blockedBySeder ? '<button class="btn primary" id="seder">להציג בכל זאת</button>' : ''}${any ? `<button class="btn ghost" data-range="${any.departDate}|${any.returnDate}">הכי זול: ${ils(any.price)}</button>` : ''}</div>`;
+    return;
+  }
   const pills = [];
-  if (d.lowestEver && o.price <= d.lowestEver.price && d.history.length > 1) pills.push(['המחיר הנמוך ביותר עד היום', 'good']);
-  if (d.insights && !d.insights.demo && d.insights.level) pills.push([{ low: 'זול מהרגיל לפי Google', typical: 'מחיר רגיל לפי Google', high: 'יקר מהרגיל לפי Google' }[d.insights.level] || '', d.insights.level === 'low' ? 'good' : '']);
-  if (state.seder && sederRule()) pills.push(['ליל הסדר בחו״ל', '']);
-  hero.innerHTML = `${routeSvg(o)}
+  const low = isDefaultDates() ? d.preferred : null;
+  if (low?.lowestEver && low.history.length > 1 && o.price <= low.lowestEver.price) pills.push(['המחיר הנמוך עד היום בתאריכים האלה', 'good']);
+  if (sederRule() && o.departDate <= sederRule().lastDeparture && o.returnDate >= sederRule().firstReturn) pills.push(['ליל הסדר בחו״ל', '']);
+  const saves = any && any.price < o.price ? o.price - any.price : 0;
+  hero.innerHTML = `<div class="hero-line lead">הכי זול בתאריכים שבחרת · נבדק ${ago(sortedSources(o)[0]?.checkedAt)}</div>
     <div class="hero-price"><span class="big num">${ils(o.price)}</span><span class="per">לאדם, הלוך-חזור</span></div>
     <div class="hero-line"><b>${ils(o.price * state.travelers)} ${paxLabel()}</b> · ${day(o.departDate)} עד ${day(o.returnDate)} · ${o.nights} לילות</div>
     <div class="hero-line">${esc(airlinesOf(o))} · ${esc(stopsText(o))}${o.outbound?.durationMin ? ` · ${dur(o.outbound.durationMin)}` : ''}</div>
     ${pills.length ? `<div class="pills">${pills.map(([t, c]) => `<span class="pill ${c}">${esc(t)}</span>`).join('')}</div>` : ''}
-    <div class="cta-row">${bookCta(o)}<button class="btn ghost" data-open="${esc(o.fingerprint)}">פרטים והשוואה</button></div>`;
+    ${saves ? `<button class="save" data-range="${any.departDate}|${any.returnDate}"><span>גמישים? <b class="nw">${dm(any.departDate)}–${dm(any.returnDate)}</b> ב-<b class="nw num">${ils(any.price)}</b></span><em>לחסוך ${ils(saves)} לאדם ‹</em></button>` : ''}
+    <div class="cta-row">${bookCta(o)}<button class="btn ghost" data-open="${esc(o.fingerprint)}">פרטים והשוואה</button></div>
+    ${routeSvg(o)}`;
 }
 
 function renderFilters() {
@@ -118,14 +156,13 @@ function renderFilters() {
 
 // ---------- tabs ----------
 function tabBest() {
-  const d = destData(), view = viewOf(state.dest);
   const cheapest = cheapestOf(state.dest);
-  const top3 = view.top3Fp.map(byFp).filter(Boolean);
+  const top3 = top3Of(state.dest);
   if (!top3.length) return '';
   const fastest = Math.min(...top3.map((o) => o.totalDurationMin || Infinity));
   return `<section class="section">
-    <h2>3 הטיסות הטובות ביותר</h2>
-    <p class="sub">נבחרו מתוך כל המקורות לפי מחיר, משך הטיסה ואיכות העצירה. לחיצה פותחת את הפרטים ואת ההשוואה בין הספקים.</p>
+    <h2>${top3.length === 3 ? '3 ההצעות הטובות' : 'ההצעות הטובות'} ל-${dm(state.from)}–${dm(state.to)}</h2>
+    <p class="sub">לפי מחיר, משך הטיסה ואיכות העצירה, מחברות תעופה שונות אם יש. לחיצה פותחת פרטים והשוואת ספקים.</p>
     <ol class="rows">${top3.map((o, i) => {
       const tags = [];
       if (o.fingerprint === cheapest?.fingerprint) tags.push(['הכי זול', 'good']);
@@ -144,29 +181,20 @@ function tabBest() {
   </section>`;
 }
 
-function bestInFlex(depart, ret, flex) {
-  let best = null;
-  for (const [k, v] of Object.entries(destData().matrix)) {
-    const [d, r] = k.split('|');
-    if (Math.abs(diffDays(depart, d)) <= flex && Math.abs(diffDays(ret, r)) <= flex && sederOk(d, r) && (!best || v.price < best.price)) best = { ...v, d, r };
-  }
-  return best;
-}
-
 function heatmap() {
   const d = destData(), t = data.trip, prices = Object.values(d.matrix).map((v) => v.price);
-  const lo = Math.min(...prices), hi = Math.max(...prices);
+  const lo = Math.min(...prices), hi = Math.max(...prices), best = cheapestOf(state.dest);
   const cols = []; for (let n = t.nightsMin; n <= t.nightsMax; n++) cols.push(n);
   let rows = '';
   for (let dep = t.departFrom; dep <= t.departTo; dep = addDays(dep, 1)) {
     const hol = t.holidayStart && dep >= t.holidayStart && dep <= t.holidayEnd;
-    const off = state.seder && sederRule() && dep > sederRule().lastDeparture;
-    rows += `<tr class="${hol ? 'hol' : ''}${off ? ' off' : ''}"><th>${day(dep)}</th>`;
+    rows += `<tr class="${hol ? 'hol' : ''}"><th>${day(dep)}</th>`;
     for (const n of cols) {
-      const r = addDays(dep, n), v = d.matrix[key(dep, r)], sel = dep === state.depart && r === state.ret;
+      const r = addDays(dep, n), v = d.matrix[key(dep, r)], sel = best && dep === best.departDate && r === best.returnDate;
+      const cls = `num${sel ? ' sel' : ''}${inDates({ departDate: dep, returnDate: r }) ? '' : ' out'}`;
       rows += v
-        ? `<td class="num${sel ? ' sel' : ''}${v.price === lo ? ' min' : ''}" style="--f:${(hi === lo ? 0 : (v.price - lo) / (hi - lo)).toFixed(3)}" data-d="${dep}" data-r="${r}">${Math.round(v.price).toLocaleString('en-US')}</td>`
-        : `<td class="empty${sel ? ' sel' : ''}" data-d="${dep}" data-r="${r}">—</td>`;
+        ? `<td class="${cls}${v.price === lo ? ' min' : ''}" style="--f:${(hi === lo ? 0 : (v.price - lo) / (hi - lo)).toFixed(3)}"><button data-range="${dep}|${r}" aria-label="${day(dep)} עד ${day(r)}, ${ils(v.price)}">${Math.round(v.price).toLocaleString('en-US')}<small>${dm(r)}</small></button></td>`
+        : `<td class="empty ${cls}">—</td>`;
     }
     rows += '</tr>';
   }
@@ -175,41 +203,16 @@ function heatmap() {
 }
 
 function tabDates() {
-  const d = destData(), t = data.trip, cheapest = cheapestOf(state.dest);
-  const nights = diffDays(state.depart, state.ret);
-  const exact = d.matrix[key(state.depart, state.ret)];
-  const flexBest = state.flex ? bestInFlex(state.depart, state.ret, state.flex) : null;
-  const better = flexBest && (!exact || flexBest.price < exact.price) ? flexBest : null;
-  const inRange = nights >= t.nightsMin && nights <= t.nightsMax;
-  const selOffer = exact && byFp(exact.fp);
-  const nightOpts = []; for (let n = t.nightsMin; n <= t.nightsMax; n++) nightOpts.push(n);
-  return `<section class="section">
-    <h2>לשחק עם התאריכים</h2>
-    <p class="sub">טווח: יציאה ${dm(t.departFrom)}–${dm(t.departTo)}, חזרה עד ${dm(addDays(t.departTo, t.nightsMax))}. לחיצה על תאריך פותחת לוח שנה.</p>
-    <div class="datepair">
-      <div class="datebox"><div class="lbl">יציאה</div><label><b>${day(state.depart)}</b><input type="date" id="in-depart" value="${state.depart}" min="${t.departFrom}" max="${t.departTo}" aria-label="תאריך יציאה"></label>
-        <div class="nudge"><button data-step="depart" data-v="-1" aria-label="יום קודם">−</button><button data-step="depart" data-v="1" aria-label="יום הבא">+</button></div></div>
-      <div class="datebox"><div class="lbl">חזרה</div><label><b>${day(state.ret)}</b><input type="date" id="in-ret" value="${state.ret}" min="${addDays(t.departFrom, t.nightsMin)}" max="${addDays(t.departTo, t.nightsMax)}" aria-label="תאריך חזרה"></label>
-        <div class="nudge"><button data-step="ret" data-v="-1" aria-label="יום קודם">−</button><button data-step="ret" data-v="1" aria-label="יום הבא">+</button></div></div>
-    </div>
-    <div class="seglbl">לילות</div>
-    <div class="seg">${nightOpts.map((n) => `<button data-nights="${n}" class="${n === nights ? 'on' : ''}">${n}</button>`).join('')}</div>
-    <div class="seglbl">גמישות בתאריכים</div>
-    <div class="seg">${[0, 1, 2, 3].map((f) => `<button data-flex="${f}" class="${f === state.flex ? 'on' : ''}">${f ? `±${f} ימים` : 'מדויק'}</button>`).join('')}</div>
-    <div class="result">
-      ${!inRange ? `<div>אפשר לבחור ${t.nightsMin}–${t.nightsMax} לילות (כרגע ${nights}).</div>`
-        : exact ? `<div class="muted small">בתאריכים שבחרת</div><div><span class="big num">${ils(exact.price)}</span> <span class="muted">לאדם · ${ils(exact.price * state.travelers)} ${paxLabel()}</span></div>
-          ${cheapest ? `<div class="delta ${exact.price > cheapest.price ? 'up' : 'down'}">${exact.price > cheapest.price ? `יקר ב-${ils(exact.price - cheapest.price)} מהזול ביותר` : 'זה המחיר הזול ביותר'}</div>` : ''}`
-        : '<div>אין עדיין מחיר לשילוב הזה.</div>'}
-      ${better ? `<div class="tip">בגמישות של ±${state.flex}: <b>${ils(better.price)}</b> ב-${day(better.d)} – ${day(better.r)}${exact ? ` (חוסך ${ils(exact.price - better.price)})` : ''}<button data-apply="${better.d}|${better.r}">לעבור</button></div>` : ''}
-      ${selOffer ? `<div class="cta-row">${bookCta(selOffer)}<button class="btn ghost" data-open="${esc(selOffer.fingerprint)}">פרטים</button></div>` : ''}
-    </div>
-  </section>
-  <section class="section">
+  const d = destData(), t = data.trip, o = cheapestOf(state.dest);
+  return `${o ? `<div class="result"><div class="muted small">הכי זול בתאריכים שבחרת</div>
+      <div><span class="big num">${ils(o.price)}</span> <span class="muted">לאדם · ${ils(o.price * state.travelers)} ${paxLabel()}</span></div>
+      <div class="muted">${day(o.departDate)} עד ${day(o.returnDate)} · ${esc(airlinesOf(o))}</div>
+      <div class="cta-row">${bookCta(o)}<button class="btn ghost" data-open="${esc(o.fingerprint)}">פרטים</button></div></div>`
+    : '<div class="result">אין מחיר בתאריכים שבחרת.</div>'}
+  <section class="section" style="margin-top:22px">
     <h2>לוח מחירים</h2>
-    <p class="sub">מחיר לאדם בשקלים. הירוק הכהה הוא הזול ביותר. ${state.seder && sederRule() ? 'שורות מעומעמות לא כוללות את ליל הסדר בחו״ל.' : ''} פסח: ${dm(t.holidayStart)}–${dm(t.holidayEnd)}.</p>
-    ${heatmap()}
-    <p class="sub" style="margin-top:8px">נבדקו ${d.combosCovered} מתוך ${d.combosTotal} שילובי תאריכים.</p>
+    <p class="sub">מחיר לאדם, ומתחתיו תאריך החזרה. לחיצה על מחיר בוחרת את התאריכים האלה. התאריכים שמחוץ לבחירה שלך מעומעמים. פסח: ${dm(t.holidayStart)}–${dm(t.holidayEnd)}.</p>
+    ${Object.keys(d.matrix).length ? heatmap() : `<p>עוד אין מחירים ל${esc(d.name)}.</p>`}
   </section>`;
 }
 
@@ -223,24 +226,25 @@ function sparkline(points) {
 
 function tabTrend() {
   const d = destData(), c = cheapestOf(state.dest), ins = d.insights;
+  const mine = isDefaultDates() && d.preferred;
   const sourcesNames = { travelpayouts: 'Aviasales (מאות סוכנויות)', serpapi: 'Google Flights (חברות תעופה וסוכנויות)', duffel: 'Duffel (ישירות מחברות התעופה)', demo: 'נתוני דמו' };
   return `<section class="section">
     <h2>מגמת המחיר ל${esc(d.name)}</h2>
-    <p class="sub">המחיר הזול ביותר בכל סריקה, לאדם.</p>
+    <p class="sub">${mine ? `המחיר הזול ביותר ל-${dm(state.from)}–${dm(state.to)} בכל סריקה, לאדם.` : 'המחיר הזול ביותר בכל התאריכים, בכל סריקה, לאדם.'}</p>
     <div class="kpis">
-      <div class="kpi"><b class="num">${c ? ils(c.price) : '—'}</b><span>עכשיו</span></div>
-      <div class="kpi"><b class="num">${d.lowestEver ? ils(d.lowestEver.price) : '—'}</b><span>הכי נמוך שנמצא${d.lowestEver ? ` · ${ago(d.lowestEver.foundAt)}` : ''}</span></div>
+      <div class="kpi"><b class="num">${c ? ils(c.price) : '—'}</b><span>עכשיו · ${dm(state.from)}–${dm(state.to)}</span></div>
+      <div class="kpi"><b class="num">${d.lowestEver ? ils(d.lowestEver.price) : '—'}</b><span>הכי נמוך בכל התאריכים${d.lowestEver ? ` · ${ago(d.lowestEver.foundAt)}` : ''}</span></div>
     </div>
-    ${sparkline(d.history)}
+    ${sparkline(mine ? mine.history : d.history)}
     ${ins?.typicalLow ? `<p class="sub" style="margin-top:8px">טווח מחיר רגיל${ins.demo ? ' (דמו)' : ' לפי Google'}: ${ils(ins.typicalLow)}–${ils(ins.typicalHigh)} לאדם</p>` : ''}
   </section>
-  <section class="section"><div class="card" id="push-box"></div></section>
+  <section class="section"><div class="card" id="push-box" hidden></div></section>
   <section class="section"><div class="card">
     <h2>סטטוס המערכת</h2>
     <ul class="list">
       <li><span>עדכון אחרון</span><b>${ago(data.generatedAt)}</b></li>
       <li><span>מקורות מחיר</span><span>${data.providers.map((p) => esc(sourcesNames[p] || p)).join('<br>')}</span></li>
-      <li><span>התראות</span>${data.channels.length ? `<span class="ok">${data.channels.map(esc).join(', ')}</span>` : '<span class="warn">עוד לא הוגדרו</span>'}</li>
+      <li><span>התראות במכשיר הזה</span>${{ on: '<span class="ok">פועלות</span>', muted: '<span>כבויות</span>' }[state.bell] || '<span class="warn">עוד לא חוברו</span>'}</li>
       <li><span>תזכורת שבועית</span><span>כל יום חמישי בבוקר</span></li>
       <li><span>חיפוש</span><span>${esc(data.origin)} · עד עצירה אחת · ${data.trip.nightsMin}–${data.trip.nightsMax} לילות</span></li>
     </ul>
@@ -299,16 +303,55 @@ function closeSheet() { $('#sheet-wrap').hidden = true; document.body.style.over
 // ---------- push (iPhone: Add to Home Screen → enable, no app download) ----------
 const b64ToBytes = (b) => { const s = atob((b + '='.repeat((4 - (b.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(s, (c) => c.charCodeAt(0)); };
 const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const hasPush = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const SETTINGS = 'chapes-tisa-settings'; // shared with the service worker, which reads it when a message arrives
+const isMuted = async () => Boolean(await (await caches.open(SETTINGS)).match('muted'));
+const setMuted = async (on) => { const c = await caches.open(SETTINGS); return on ? c.put('muted', new Response('1')) : c.delete('muted'); };
+const sha = async (t) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)))].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 16);
+/** on | muted | code (this phone still has to be connected) | none */
+async function bellState() {
+  try {
+    if (!hasPush() || Notification.permission !== 'granted') return 'none';
+    const sub = await (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription();
+    if (!sub) return 'none';
+    if (!(data.pushDevices || []).includes(await sha(sub.endpoint))) return 'code';
+    return (await isMuted()) ? 'muted' : 'on';
+  } catch { return 'none'; }
+}
+async function refreshBell() {
+  state.bell = await bellState();
+  const b = $('#bell'), on = state.bell === 'on';
+  b.classList.toggle('off', !on);
+  b.setAttribute('aria-pressed', on);
+  b.setAttribute('aria-label', on ? 'ההתראות פועלות. לחיצה מכבה' : 'ההתראות כבויות. לחיצה מפעילה');
+}
+let toastTimer;
+function toast(text) { const t = $('#toast'); t.textContent = text; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.hidden = true), 2600); }
+async function tapBell() {
+  if (state.bell === 'on' || state.bell === 'muted') {
+    await setMuted(state.bell === 'on');
+    await refreshBell();
+    toast(state.bell === 'on' ? 'ההתראות פועלות' : 'ההתראות כבויות');
+    if (state.tab === 'trend') render();
+    return;
+  }
+  state.tab = 'trend'; save(); render();
+  $('#push-box').scrollIntoView({ block: 'center' });
+}
+
+/** The set-up card. Shown only while this phone is not connected yet. */
 function renderPush(extra = '') {
   const box = $('#push-box');
   if (!box) return;
-  let html = '<h2>התראות לנייד</h2><p class="sub">התראה בכל ירידת מחיר, ותזכורת בכל יום חמישי. אין צורך להוריד אפליקציה.</p>';
-  if (!data.vapidPublicKey) html += '<p class="sub">ההתראות יופעלו אחרי ההקמה ב-GitHub.</p>';
-  else if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+  box.hidden = state.bell === 'on' || state.bell === 'muted';
+  if (box.hidden) return;
+  let html = '<h2>התראות לנייד</h2><p class="sub">התראה בכל ירידת מחיר, ותזכורת בכל יום חמישי.</p>';
+  if (!hasPush()) {
     html += /iPhone|iPad/.test(navigator.userAgent) && !standalone()
       ? '<p>באייפון: בספארי לוחצים על כפתור השיתוף ואז על <b>"הוסף למסך הבית"</b>. פותחים את האפליקציה מהאייקון וחוזרים לכאן.</p>'
-      : '<p class="sub">כאן אי אפשר להפעיל התראות. צריך לפתוח את האפליקציה מהכתובת הקבועה שלה בספארי (אחרי ההקמה).</p>';
-  } else html += '<button class="btn primary block" id="push-on">הפעלת התראות במכשיר הזה</button>';
+      : '<p class="sub">הדפדפן הזה לא תומך בהתראות.</p>';
+  } else if (state.bell === 'code' && !extra) return void enablePush();
+  else if (!extra.includes('sub-json')) html += '<button class="btn primary block" id="push-on">הפעלת התראות במכשיר הזה</button>';
   box.innerHTML = html + extra;
 }
 async function enablePush() {
@@ -316,16 +359,17 @@ async function enablePush() {
     if ((await Notification.requestPermission()) !== 'granted') return renderPush('<p class="warn">ההרשאה להתראות לא אושרה.</p>');
     const reg = await navigator.serviceWorker.ready;
     const sub = (await reg.pushManager.getSubscription()) || (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(data.vapidPublicKey) }));
-    const url = data.repo ? `https://github.com/${data.repo}/settings/secrets/actions` : '';
-    renderPush(`<p class="ok">המכשיר רשום ✓</p><p class="small">צעד אחרון, פעם אחת: לוחצים "העתקת הקוד" ושולחים אותו ל-Claude בצ'אט. Claude ישמור אותו מוצפן. אפשר גם לשמור אותו ב-GitHub כ-Secret בשם <b>PUSH_SUBSCRIPTIONS</b>.</p>
+    await refreshBell();
+    renderPush(`<p class="small">צעד אחרון, פעם אחת: לוחצים "העתקת הקוד" ושולחים אותו ל-Claude בצ'אט.</p>
       <textarea readonly id="sub-json" rows="3">${esc(JSON.stringify(sub))}</textarea>
-      <div class="cta-row"><button class="btn soft" id="copy-sub">העתקת הקוד</button>${url ? `<a class="btn soft" href="${esc(url)}" target="_blank" rel="noopener">פתיחת ה-Secrets</a>` : ''}</div>`);
+      <button class="btn primary block" id="copy-sub">העתקת הקוד</button>`);
   } catch (e) { renderPush(`<p class="warn">שגיאה: ${esc(e.message)}</p>`); }
 }
 
 // ---------- render ----------
 function render() {
   renderDests();
+  renderDates();
   renderHero();
   renderFilters();
   for (const b of document.querySelectorAll('.tabbar button')) b.classList.toggle('on', b.dataset.tab === state.tab);
@@ -334,48 +378,38 @@ function render() {
   if (state.tab === 'trend') renderPush();
 }
 
-function save() { store.set('sel:' + state.dest, { depart: state.depart, ret: state.ret }); store.set('flex', state.flex); store.set('travelers', state.travelers); store.set('seder', state.seder); store.set('tab', state.tab); }
+function save() { store.set('dates', { from: state.from, to: state.to }); store.set('travelers', state.travelers); store.set('seder', state.seder); store.set('tab', state.tab); }
 
 function selectDest(code) {
   state.dest = code;
-  const saved = store.get('sel:' + code, null);
-  const c = cheapestOf(code);
-  if (saved && destData().matrix[key(saved.depart, saved.ret)] && sederOk(saved.depart, saved.ret)) Object.assign(state, saved);
-  else if (c) { state.depart = c.departDate; state.ret = c.returnDate; }
-  else { state.depart = data.trip.departFrom; state.ret = addDays(data.trip.departFrom, data.trip.nightsMin); }
   try { history.replaceState(null, '', '#' + code); } catch {}
   render();
 }
 
 document.addEventListener('click', (e) => {
   if (!data) return;
-  const t = e.target.closest('button, td[data-d], .backdrop');
+  const t = e.target.closest('button, .backdrop');
   if (!t || t.closest('form.inline')) return; // booking forms submit by themselves
   if (t.dataset.close) return closeSheet();
   if (t.dataset.open) return openSheet(t.dataset.open);
   if (t.dataset.dest) return selectDest(t.dataset.dest);
   if (t.dataset.tab) { state.tab = t.dataset.tab; save(); render(); window.scrollTo({ top: 0 }); return; }
   if (t.id === 'refresh') return load();
+  if (t.id === 'bell') return void tapBell();
   if (t.id === 'push-on') return enablePush();
   if (t.id === 'copy-sub') { navigator.clipboard?.writeText($('#sub-json').value).then(() => (t.textContent = 'הועתק ✓'), () => $('#sub-json').select()); return; }
-  if (t.id === 'seder') { state.seder = !state.seder; const c = cheapestOf(state.dest); if (c && !sederOk(state.depart, state.ret)) { state.depart = c.departDate; state.ret = c.returnDate; } }
+  if (t.id === 'seder') state.seder = !state.seder;
   if (t.dataset.pax) state.travelers = Math.min(9, Math.max(1, state.travelers + +t.dataset.pax));
-  if (t.dataset.step) {
-    const v = +t.dataset.v;
-    if (t.dataset.step === 'depart') { state.depart = addDays(state.depart, v); state.ret = addDays(state.ret, v); } else state.ret = addDays(state.ret, v);
-  }
-  if (t.dataset.nights) state.ret = addDays(state.depart, +t.dataset.nights);
-  if (t.dataset.flex) state.flex = +t.dataset.flex;
-  if (t.dataset.apply) [state.depart, state.ret] = t.dataset.apply.split('|');
-  if (t.dataset.d) { state.depart = t.dataset.d; state.ret = t.dataset.r; window.scrollTo({ top: 0, behavior: 'smooth' }); }
+  if (t.dataset.move) setDates(t.dataset.move, addDays(state[t.dataset.move], +t.dataset.v));
+  if (t.dataset.reset) Object.assign(state, defaultDates());
+  if (t.dataset.range) { [state.from, state.to] = t.dataset.range.split('|'); if (!sederOk(state.from, state.to)) state.seder = false; window.scrollTo({ top: 0, behavior: 'smooth' }); }
   save(); render();
 });
 document.addEventListener('change', (e) => {
   if (!data) return;
   const t = e.target;
-  if (t.id === 'in-depart' && t.value) { const n = diffDays(state.depart, state.ret); state.depart = t.value; state.ret = addDays(t.value, n); }
-  else if (t.id === 'in-ret' && t.value) state.ret = t.value;
-  else return;
+  if ((t.id !== 'in-from' && t.id !== 'in-to') || !t.value) return;
+  setDates(t.id.slice(3), t.value);
   save(); render();
 });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#sheet-wrap').hidden) closeSheet(); });
@@ -385,7 +419,10 @@ async function load() {
   try {
     const r = await fetch(`data/latest.json?t=${Date.now()}`);
     data = await r.json();
-    state.flex = +store.get('flex', 2);
+    Object.assign(state, defaultDates());
+    const saved = store.get('dates', null), l = limits();
+    if (saved && saved.from >= l.from[0] && saved.from <= l.from[1] && saved.to >= l.to[0] && saved.to <= l.to[1] && diffDays(saved.from, saved.to) >= data.trip.nightsMin) Object.assign(state, saved);
+    await refreshBell();
     state.travelers = +store.get('travelers', data.defaultTravelers || 2);
     state.seder = store.get('seder', data.trip.sederAbroad?.enabledByDefault ?? false);
     state.tab = store.get('tab', 'best');

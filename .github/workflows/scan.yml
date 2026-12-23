@@ -6,11 +6,15 @@ on:
     # real scan through only when the last one is at least ~4 hours old.
     - cron: '41 * * * *'
   push:
-    paths: ['public/**', 'scripts/**', 'config.json', '!public/data/**']
+    paths: ['public/**', 'scripts/**', 'config.json', 'push-subscriptions.enc', '!public/data/**']
   workflow_dispatch:
     inputs:
       demo:
         description: 'Force demo data'
+        type: boolean
+        default: false
+      force:
+        description: 'Check Google again now for the best deals (uses 6 searches)'
         type: boolean
         default: false
 
@@ -51,6 +55,7 @@ jobs:
       - name: Search prices + alert on a new low
         run: node scripts/search.mjs ${{ inputs.demo && '--demo' || '' }}
         env:
+          FORCE_SCAN: ${{ inputs.force && '1' || '' }}
           TRAVELPAYOUTS_TOKEN: ${{ secrets.TRAVELPAYOUTS_TOKEN }}
           SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
           DUFFEL_TOKEN: ${{ secrets.DUFFEL_TOKEN }}

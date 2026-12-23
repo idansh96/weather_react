@@ -65,6 +65,8 @@ function allSubscriptionsRaw() {
   }
   return parts.map((p) => (p.startsWith('[') ? JSON.parse(p).map((x) => JSON.stringify(x)).join('\n') : p)).join('\n');
 }
+/** Short fingerprints of the connected devices, so the app can tell whether this phone is connected. */
+export const deviceIds = () => parseSubscriptions(allSubscriptionsRaw()).map((s) => createHash('sha256').update(s.endpoint).digest('hex').slice(0, 16));
 const hasWebPush = () => Boolean(cleanVapidKey(env.VAPID_PRIVATE_KEY) && allSubscriptionsRaw());
 
 async function webpush({ title, message, url }) {

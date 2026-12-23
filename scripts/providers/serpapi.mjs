@@ -51,6 +51,18 @@ export async function searchCombo({ cfg, dest, combo }) {
   return { offers, insights };
 }
 
+/** Same flight, same Google price as last time: keep the sellers we already found instead of losing them. */
+export function keepKnownSellers(offer, prev, now = Date.now()) {
+  const google = (o) => o.sources.find((s) => s.label === 'Google Flights');
+  const age = now - Date.parse(prev?.bookingOptionsChecked);
+  if (!(age < 5 * 864e5) || google(prev)?.price !== google(offer)?.price) return offer;
+  return Object.assign(offer, {
+    inbound: prev.inbound, totalDurationMin: prev.totalDurationMin, maxStops: prev.maxStops, airlines: prev.airlines,
+    googleBookingUrl: prev.googleBookingUrl, bookingOptionsChecked: prev.bookingOptionsChecked,
+    sources: [...offer.sources, ...prev.sources.filter((s) => s.label !== 'Google Flights')],
+  });
+}
+
 /** 2 extra calls: pick return flight, then fetch booking options (airline vs OTAs). Mutates the offer. */
 /** One extra call: the same search for 1 adult. Confirms that Google's price is the total for all adults. */
 export async function priceBasisCheck({ cfg, dest, offer }) {
@@ -78,6 +90,7 @@ export async function enrichWithBookingOptions({ cfg, dest, offer }) {
   const b = await fetchJson(`${BASE}?${new URLSearchParams({ ...baseParams(cfg, dest, combo), booking_token: back.booking_token })}`);
   const googleUrl = b.search_metadata?.google_flights_url || null; // Google Flights page of this exact itinerary
   offer.googleBookingUrl = googleUrl;
+  offer.sources = offer.sources.filter((s) => s.label === 'Google Flights'); // sellers are listed afresh below
   const airlineNames = new Set([...offer.outbound.segments, ...offer.inbound.segments].map((s) => s.airlineName?.toLowerCase()));
   for (const opt of b.booking_options || []) {
     const t = opt.together;
@@ -92,6 +105,6 @@ export async function enrichWithBookingOptions({ cfg, dest, offer }) {
       checkedAt: new Date().toISOString(),
     });
   }
-  offer.bookingOptionsChecked = true;
+  offer.bookingOptionsChecked = new Date().toISOString();
   return offer;
 }

@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { readJson, writeJson, ilsFmt } from './lib/store.mjs';
 import { notify, configuredChannels } from './lib/notify.mjs';
-import { offerLine, priceText } from './search.mjs';
+import { offerLine, priceText, preferredText } from './search.mjs';
 import { diffDays } from './lib/dates.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -56,9 +56,10 @@ async function main() {
   const others = Object.values(latest.destinations).filter((d) => d.code !== dest.code)
     .map((d) => ({ d, o: d.offers.find((x) => x.fingerprint === d.cheapestFp) })).filter((x) => x.o)
     .sort((a, b) => a.o.price - b.o.price).slice(0, 2);
+  const mine = dest.offers.find((o) => o.fingerprint === dest.views?.preferred?.cheapestFp);
   await send({
     title: `🗓️ תזכורת יום חמישי: ${dest.name} לפסח מ-${ilsFmt(v.cheapest.price)} לאדם – לא לשכוח לסגור טיסה!`,
-    message: `${v.text}\n\nהכי זול: ${priceText(v.cheapest.price, latest.defaultTravelers)}\n${offerLine(v.cheapest)}\n\n3 האטרקטיביות (לאדם):\n${top3.map((o, i) => `${i + 1}. ${ilsFmt(o.price)} – ${offerLine(o)}`).join('\n')}${others.length ? `\n\nלהשוואה: ${others.map((x) => `${x.d.flag} ${x.d.name} ${ilsFmt(x.o.price)}`).join(' · ')}` : ''}`,
+    message: `${v.text}${mine ? `\n\nבתאריכים שלך (${preferredText(latest.trip)}): ${priceText(mine.price, latest.defaultTravelers)}\n${offerLine(mine)}` : ''}\n\nהכי זול בכל התאריכים: ${priceText(v.cheapest.price, latest.defaultTravelers)}\n${offerLine(v.cheapest)}\n\n3 האטרקטיביות (לאדם):\n${top3.map((o, i) => `${i + 1}. ${ilsFmt(o.price)} – ${offerLine(o)}`).join('\n')}${others.length ? `\n\nלהשוואה: ${others.map((x) => `${x.d.flag} ${x.d.name} ${ilsFmt(x.o.price)}`).join(' · ')}` : ''}`,
     url: latest.appUrl, priority: 4, tags: ['calendar', 'airplane'],
   });
 }
