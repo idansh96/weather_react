@@ -90,6 +90,10 @@ export async function run() {
   const serpDue = mode === 'live' && due(serpapi), duffelDue = mode === 'live' && due(duffel);
   if (serpDue) pool.lastRun.serpapi = nowIso;
   if (duffelDue) pool.lastRun.duffel = nowIso;
+  if (mode === 'live' && serpapi.enabled()) {
+    try { console.log(`[serpapi] account ${JSON.stringify(await serpapi.accountInfo())}`); }
+    catch (e) { console.warn(`[serpapi] account check failed: ${e.message.replaceAll(process.env.SERPAPI_KEY, '***')}`); }
+  }
   const combos = buildCombos(cfg.trip);
   const runSeed = new Date(now).toISOString().slice(0, 13); // changes every hour => demo prices move a bit
 

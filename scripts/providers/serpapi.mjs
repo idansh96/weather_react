@@ -8,6 +8,12 @@ export const enabled = () => Boolean(process.env.SERPAPI_KEY);
 
 const BASE = 'https://serpapi.com/search.json';
 
+/** Plan and remaining quota (Account API; does not use up a search). Logs are public: never log the email or the key. */
+export async function accountInfo() {
+  const j = await fetchJson(`https://serpapi.com/account.json?${new URLSearchParams({ api_key: process.env.SERPAPI_KEY })}`, {}, { retries: 1, timeoutMs: 15000 });
+  return { plan: j.plan_name, monthlyPrice: j.plan_monthly_price, perMonth: j.searches_per_month, left: j.total_searches_left, usedThisMonth: j.this_month_usage };
+}
+
 function baseParams(cfg, dest, combo) {
   return {
     engine: 'google_flights', departure_id: cfg.origin, arrival_id: dest.airports.join(','),
