@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createECDH } from 'node:crypto';
+import { cleanVapidKey, vapidKeyStatus } from '../lib/notify.mjs';
 import { buildCombos, inWindow, addDays } from '../lib/dates.mjs';
 import { mergeOffers, pickTop, score } from '../lib/scoring.mjs';
 import { makeOffer, legFromSegments } from '../providers/common.mjs';
@@ -98,4 +100,14 @@ test('a Duffel test token never counts as a live price source', () => {
   process.env.DUFFEL_TOKEN = 'duffel_live_x';
   assert.equal(duffelEnabled(), true);
   delete process.env.DUFFEL_TOKEN;
+});
+
+test('the push key is found even with junk pasted around it, and a wrong one is reported', () => {
+  const e = createECDH('prime256v1'); e.generateKeys();
+  const key = Buffer.from(e.getPrivateKey('hex').padStart(64, '0'), 'hex').toString('base64url'), pub = e.getPublicKey('base64url');
+  for (const raw of [key, ` "${key}"\n`, `VAPID_PRIVATE_KEY= ${key}`, `\u200f${key}\u200e`, `${key.slice(0, 20)}\n${key.slice(20)}`]) assert.equal(cleanVapidKey(raw, pub), key);
+  assert.equal(cleanVapidKey(key.slice(1), pub), null);
+  assert.equal(vapidKeyStatus(key, pub), 'ok');
+  assert.match(vapidKeyStatus(pub, pub), /public key/);
+  assert.match(vapidKeyStatus(key.slice(1), pub), /42 characters/);
 });

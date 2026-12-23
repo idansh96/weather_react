@@ -22,9 +22,27 @@ export function parseSubscriptions(raw) {
 
 // Subscriptions can also live in the repo, encrypted with a key derived from VAPID_PRIVATE_KEY (AES-256-GCM),
 // so a device can be added without editing GitHub secrets on a phone. File: push-subscriptions.enc
-import { createHash, createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import { createHash, createECDH, createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 const ENC_FILE = join(ROOT, 'push-subscriptions.enc');
+const vapidPublicKey = () => JSON.parse(readFileSync(join(ROOT, 'config.json'), 'utf8')).push.vapidPublicKey;
+const matchesPublic = (key, pub) => {
+  try { const e = createECDH('prime256v1'); e.setPrivateKey(Buffer.from(key, 'base64url')); return e.getPublicKey('base64url') === pub; } catch { return false; }
+};
+/** Finds the private key inside what was pasted (quotes, labels, spaces or invisible characters around it). Null if it is not there. */
+export function cleanVapidKey(raw, pub = vapidPublicKey()) {
+  const candidates = [...(raw || '').split(/[^A-Za-z0-9_-]+/), (raw || '').replace(/[^A-Za-z0-9_-]/g, '')];
+  return candidates.find((c) => c.length === 43 && matchesPublic(c, pub)) || null;
+}
+/** What is wrong with the stored key, without revealing it (logs are public). */
+export function vapidKeyStatus(raw = env.VAPID_PRIVATE_KEY, pub = vapidPublicKey()) {
+  const t = (raw || '').trim();
+  if (!t) return 'missing';
+  if (cleanVapidKey(t, pub)) return 'ok';
+  if (t.includes(pub)) return 'WRONG: this is the public key';
+  if (t.includes('endpoint')) return 'WRONG: this is the device code';
+  return `WRONG: does not match the app (${t.length} characters, expected 43)`;
+}
 const encKey = (vapid) => createHash('sha256').update(`push-subs:${vapid.trim()}`).digest();
 export function encryptSubscriptions(json, vapid) {
   const iv = randomBytes(12), c = createCipheriv('aes-256-gcm', encKey(vapid), iv);
@@ -40,19 +58,20 @@ export function decryptSubscriptions(blob, vapid) {
 function allSubscriptionsRaw() {
   const parts = [];
   if (env.PUSH_SUBSCRIPTIONS?.trim()) parts.push(env.PUSH_SUBSCRIPTIONS.trim());
-  if (env.VAPID_PRIVATE_KEY && existsSync(ENC_FILE)) {
-    try { parts.push(decryptSubscriptions(readFileSync(ENC_FILE, 'utf8'), env.VAPID_PRIVATE_KEY)); }
+  const key = cleanVapidKey(env.VAPID_PRIVATE_KEY);
+  if (key && existsSync(ENC_FILE)) {
+    try { parts.push(decryptSubscriptions(readFileSync(ENC_FILE, 'utf8'), key)); }
     catch (e) { console.warn(`[notify] could not decrypt ${ENC_FILE}: ${e.message}`); }
   }
   return parts.map((p) => (p.startsWith('[') ? JSON.parse(p).map((x) => JSON.stringify(x)).join('\n') : p)).join('\n');
 }
-const hasWebPush = () => Boolean(env.VAPID_PRIVATE_KEY && allSubscriptionsRaw());
+const hasWebPush = () => Boolean(cleanVapidKey(env.VAPID_PRIVATE_KEY) && allSubscriptionsRaw());
 
 async function webpush({ title, message, url }) {
   const { default: wp } = await import('web-push');
   const cfg = JSON.parse(readFileSync(join(ROOT, 'config.json'), 'utf8'));
   const subject = url?.startsWith('https://') ? new URL(url).origin : 'https://github.com';
-  wp.setVapidDetails(subject, cfg.push.vapidPublicKey, env.VAPID_PRIVATE_KEY.trim());
+  wp.setVapidDetails(subject, cfg.push.vapidPublicKey, cleanVapidKey(env.VAPID_PRIVATE_KEY));
   const payload = JSON.stringify({ title, body: message.slice(0, 1500), url });
   const subs = parseSubscriptions(allSubscriptionsRaw());
   let ok = 0;
