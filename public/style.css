@@ -203,7 +203,7 @@ body::before { content: ""; position: fixed; inset: 0 0 auto 0; height: env(safe
 @media (max-width: 359px) { .brand span { display: none; } .dbox button { width: 34px; } .dbox label b { font-size: 15.5px; } }
 .route { margin-top: 18px; }
 
-.stops { margin: 0; flex: 0 0 auto; border-radius: 999px; padding: 3px; }
-.stops button { border-radius: 999px; padding: 0 13px; min-height: 38px; white-space: nowrap; }
-.stops button.on { background: var(--band); color: var(--band-ink); }
+.stops { margin-top: 8px; border-radius: 16px; background: rgba(255,255,255,.1); }
+.stops button { min-height: 42px; border-radius: 12px; color: var(--band-ink); }
+.stops button.on { background: var(--band-ink); color: #0b3c49; box-shadow: none; }
 .filters-in::-webkit-scrollbar { display: none; }

@@ -106,8 +106,7 @@
       "minHoursBetweenRuns": 24,
       "maxCallsPerDay": 8,
       "quotaResetDay": 23,
-      "calendarAirports": ["HAN", "SGN"],
-      "primaryOnly": true
+      "calendarAirports": ["HAN", "SGN"]
     },
     "duffel": {
       "_comment": "מחירים ישירות מחברות התעופה (NDC)",

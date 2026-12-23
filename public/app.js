@@ -96,7 +96,7 @@ function bookLink(src, o, cls, label) {
   return `<a class="${cls}" href="${esc(url)}" target="_blank" rel="noopener">${text}</a>`;
 }
 const sellerName = (s) => s?.label?.replace(/ \(.*\)$/, '') || 'Google Flights';
-const bookCta = (o, cls = 'btn primary') => { const s = sortedSources(o)[0]; return bookLink(s, o, cls + ' stack', `להזמנה|ב-${sellerName(s)}`); };
+const bookCta = (o, cls = 'btn primary') => { const s = sortedSources(o)[0]; return bookLink(s, o, cls + ' stack', `לאתר ההזמנה|${sellerName(s)}`); };
 
 // ---------- header ----------
 function routeSvg(o) {
@@ -128,6 +128,7 @@ function renderDates() {
     <label><small>${lbl}</small><b class="num">${day(v)}</b><input type="date" id="in-${end}" value="${v}" min="${lo}" max="${hi}" aria-label="${aria}"></label>
     <button data-move="${end}" data-v="1" aria-label="${aria}: יום אחד קדימה" ${v >= hi ? 'disabled' : ''}>+</button></div>`; };
   $('#dates').innerHTML = state.tab === 'trend' ? '' : `<div class="dboxes">${box('from', 'יציאה מ־', 'יציאה לא לפני')}${box('to', 'חזרה עד', 'חזרה לא אחרי')}</div>
+    <div class="seg stops" role="group" aria-label="מספר עצירות">${[[1, 'עד עצירה 1'], [2, 'עד 2 עצירות']].map(([n, t]) => `<button data-stops="${n}" class="${state.stops === n ? 'on' : ''}" aria-pressed="${state.stops === n}">${t}</button>`).join('')}</div>
     ${isDefaultDates() ? '' : `<button class="reset" data-reset="1">חזרה ל-${dm(defaultDates().from)}–${dm(defaultDates().to)}</button>`}`;
 }
 
@@ -163,7 +164,6 @@ function renderHero() {
 
 function renderFilters() {
   $('#filters').innerHTML = `<div class="filters-in">
-    <div class="seg stops" role="group" aria-label="מספר עצירות">${[[1, 'עד עצירה 1'], [2, 'עד 2 עצירות']].map(([n, t]) => `<button data-stops="${n}" class="${state.stops === n ? 'on' : ''}" aria-pressed="${state.stops === n}">${t}</button>`).join('')}</div>
     <div class="chipctl" role="group" aria-label="מספר נוסעים"><button data-pax="-1" aria-label="פחות נוסעים">−</button><span>${state.travelers} ${state.travelers === 1 ? 'מבוגר' : 'מבוגרים'}</span><button data-pax="1" aria-label="עוד נוסע">+</button></div>
     ${sederRule() ? `<button class="toggle" id="seder" aria-pressed="${state.seder}"><i></i>ליל הסדר בחו״ל</button>` : ''}
   </div>`;

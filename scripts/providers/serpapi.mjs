@@ -220,3 +220,16 @@ export async function scan({ cfg, dest, pool, budget, scopes, nowIso, errors, fu
   for (const e of pool.entries) delete e.offer._departureToken;
   console.log(`[serpapi] ${used()} searches used`);
 }
+
+/** Other countries, for comparison only: one search a week for the main airport and the middle trip length. */
+export async function scanOther({ cfg, dest, pool, nowIso, errors }) {
+  const cal = ((pool.cal ??= {})[dest.code] ??= {});
+  const tried = (pool.calTried ??= {});
+  if (Date.parse(nowIso) - (Date.parse(tried[dest.code]) || 0) < 7 * 864e5) return;
+  tried[dest.code] = nowIso;
+  const j = { airport: dest.airports[0], nights: NIGHTS(cfg.trip)[Math.floor(NIGHTS(cfg.trip).length / 2)], stops: 2 };
+  try {
+    cal[`${j.airport}|${j.nights}|${j.stops}`] = { ...j, checkedAt: nowIso, prices: await calendar({ cfg, ...j }) };
+    console.log(`[serpapi] calendar ${dest.code}: from ${Math.min(...Object.values(cal[`${j.airport}|${j.nights}|${j.stops}`].prices))}`);
+  } catch (e) { errors.push(`serpapi-calendar/${dest.code}: ${e.message}`); }
+}

@@ -127,9 +127,12 @@ export async function run() {
     const currentPrices = {};
     for (const e of pool.entries.filter((x) => x.dest === dest.code)) currentPrices[e.combo] = Math.min(currentPrices[e.combo] ?? Infinity, ...e.offer.sources.map((x) => x.price));
 
-    if (serpDue && (isPrimary || !serpCfg.primaryOnly)) {
+    if (serpDue && isPrimary) {
       await serpapi.scan({ cfg, dest, pool, budget: serpBudget, full, nowIso, errors, scopes: [(o) => inPreferred(cfg.trip, o), (o) => sederOk(cfg.trip, o)] });
-    } else if (serpapi.enabled()) serpapi.applyCalendars({ cfg, dest, pool });
+    } else if (serpapi.enabled()) {
+      if (!isPrimary && serpLeft > 60) await serpapi.scanOther({ cfg, dest, pool, nowIso, errors });
+      serpapi.applyCalendars({ cfg, dest, pool });
+    }
 
     const dCfg = cfg.providers?.duffel || {};
     if (duffelDue && (isPrimary || !dCfg.primaryOnly)) {
