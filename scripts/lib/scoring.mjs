@@ -39,7 +39,7 @@ export function mergeOffers(offers) {
     const prev = map.get(k);
     if (!prev) { map.set(k, { ...o, sources: [...o.sources] }); continue; }
     for (const src of o.sources) {
-      const same = prev.sources.find((x) => x.provider === src.provider && x.label === src.label);
+      const same = prev.sources.find((x) => x.provider === src.provider && x.label === src.label && (x.fare || null) === (src.fare || null));
       if (!same) prev.sources.push(src);
       else if (src.price < same.price) Object.assign(same, src);
     }

@@ -11,12 +11,12 @@ const wd = (iso) => WD[new Date(iso + 'T00:00:00Z').getUTCDay()];
 const day = (iso) => `${wd(iso)} ${dm(iso)}`;
 const dur = (min) => (min ? `${Math.floor(min / 60)} שע׳${min % 60 ? ` ${min % 60} דק׳` : ''}` : '');
 const key = (d, r) => `${d}|${r}`;
-const KIND = { airline: 'חברת התעופה', ota: 'סוכנות', meta: 'מנוע חיפוש' };
+const hours = (min) => (min ? `${Math.round(min / 60)} שע׳` : '');
 const CITY = { TLV: 'תל אביב', SGN: 'הו צ׳י מין', HAN: 'האנוי', DAD: 'דה נאנג', BKK: 'בנגקוק', HKT: 'פוקט', MNL: 'מנילה', CEB: 'סבו', DPS: 'באלי', CMB: 'קולומבו', NRT: 'טוקיו', HND: 'טוקיו', KIX: 'אוסקה', IST: 'איסטנבול', DXB: 'דובאי', AUH: 'אבו דאבי', DEL: 'דלהי', TAS: 'טשקנט', ICN: 'סיאול', DOH: 'דוחא', ALA: 'אלמטי', SIN: 'סינגפור', HKG: 'הונג קונג', ADD: 'אדיס אבבה', BAH: 'בחריין', MCT: 'מוסקט', BOM: 'מומבאי', KUL: 'קואלה לומפור', WAW: 'ורשה', LHR: 'לונדון', CDG: 'פריז', FRA: 'פרנקפורט', MUC: 'מינכן', VIE: 'וינה', ZRH: 'ציריך', FCO: 'רומא', ATH: 'אתונה', LCA: 'לרנקה', BUD: 'בודפשט', PRG: 'פראג', AMS: 'אמסטרדם', BRU: 'בריסל', CPH: 'קופנהגן', HEL: 'הלסינקי', MAD: 'מדריד', SOF: 'סופיה', OTP: 'בוקרשט', TBS: 'טביליסי', GYD: 'באקו', AMM: 'עמאן', CAI: 'קהיר', RUH: 'ריאד', JED: 'ג׳דה', SAW: 'איסטנבול', PEK: 'בייג׳ינג', PVG: 'שנגחאי', CAN: 'גואנגג׳ואו', TPE: 'טאיפיי', CMN: 'קזבלנקה' };
 
 let data = null;
 // from / to: leave no earlier than `from`, be back no later than `to`
-const state = { dest: null, from: null, to: null, travelers: 2, stops: 2, seder: true, tab: 'best', bell: 'none' };
+const state = { dest: null, from: null, to: null, travelers: 2, stops: 2, carry: 1, checked: 0, open: null, seder: true, tab: 'best', bell: 'none' };
 const store = { get: (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
 
 const sederRule = () => data.trip.sederAbroad;
@@ -27,18 +27,33 @@ const limits = () => { const t = data.trip; return { from: [t.departFrom, t.depa
 const defaultDates = () => { const p = data.trip.preferred, l = limits(); return p ? { from: p.departFrom, to: p.returnTo } : { from: l.from[0], to: l.to[1] }; };
 const isDefaultDates = () => state.from === defaultDates().from && state.to === defaultDates().to;
 const inDates = (o, all, stops = state.stops) => (o.maxStops ?? 0) <= stops && (all || (o.departDate >= state.from && o.returnDate <= state.to)) && sederOk(o.departDate, o.returnDate);
-/** Offers for the chosen dates, cheapest first (all = ignore the chosen dates). */
-const offersOf = (code, all = false, stops = state.stops) => data.destinations[code].offers.filter((o) => inDates(o, all, stops)).sort((a, b) => a.price - b.price || !!a.calendar - !!b.calendar);
+/** The sellers of a flight, cheapest first. Google's own list price counts only until sellers were checked. */
+const isChecked = (o) => o.sources.some((s) => s.kind !== 'meta');
+const sortedSources = (o) => { const real = o.sources.filter((s) => s.kind !== 'meta'); return [...(real.length ? real : o.sources)].sort((a, b) => a.price - b.price); };
+/** Price per person with the chosen bags: the cheapest seller that includes them. ok = false: they cost extra, or nobody says. */
+function quote(o, carry = state.carry, checked = state.checked) {
+  const src = sortedSources(o);
+  const fit = src.find((s) => (!checked || s.bags?.checked >= checked) && (carry < 2 ? !carry || s.bags?.carry !== 0 : s.bags?.carry >= carry));
+  if (fit) return { price: fit.price, src: fit, ok: true, rank: fit.price };
+  return { price: src[0].price, src: src[0], ok: false, rank: src[0].price + 900 * checked + (carry > 1 ? 500 : 0) }; // rank only orders the list
+}
+/** Offers for the chosen dates and bags, cheapest first (all = ignore the chosen dates). */
+const offersOf = (code, all = false, stops = state.stops) => data.destinations[code].offers.filter((o) => inDates(o, all, stops)).sort((a, b) => quote(a).rank - quote(b).rank || !!a.calendar - !!b.calendar);
 const cheapestOf = (code, all = false, stops = state.stops) => offersOf(code, all, stops)[0];
 /** Cheapest price of every date pair, for the chosen number of stops. */
 const matrixOf = (code) => { const m = {}; for (const o of data.destinations[code].offers) { const k = key(o.departDate, o.returnDate); if ((o.maxStops ?? 0) <= state.stops && !(m[k]?.price <= o.price)) m[k] = { price: o.price }; } return m; };
-/** Three attractive offers: a different airline each time when possible. */
-function top3Of(code) {
-  const known = offersOf(code).filter((o) => !o.calendar); // only flights whose details we have
-  const sorted = known.sort((a, b) => a.score - b.score), out = [], airlines = new Set(), seen = new Set();
-  for (const o of sorted) { const a = o.airlines.join(); if (out.length < 3 && !airlines.has(a)) { airlines.add(a); seen.add(`${o.departDate}${o.returnDate}${a}`); out.push(o); } }
-  for (const o of sorted) { const k = `${o.departDate}${o.returnDate}${o.airlines.join()}`; if (out.length < 3 && !seen.has(k)) { seen.add(k); out.push(o); } }
-  return out.sort((a, b) => a.score - b.score);
+/** Up to three more offers next to the cheapest one: best value, fastest, then other airlines. */
+function moreOf(code, hero) {
+  const same = (a, b) => a.departDate === b.departDate && a.returnDate === b.returnDate && a.airlines.join() === b.airlines.join();
+  const list = offersOf(code).filter((o) => !o.calendar && !same(o, hero)), value = (o) => o.score - o.price + quote(o).rank, out = [];
+  const add = (o, tag) => { if (o && out.length < 3 && !out.some((x) => same(x.o, o))) out.push({ o, tag }); };
+  const byValue = [...list].sort((a, b) => value(a) - value(b));
+  add(byValue[0], 'הכי משתלם');
+  const quick = list.filter((o) => quote(o).rank < quote(hero).rank * 1.6 && o.totalDurationMin < hero.totalDurationMin).sort((a, b) => a.totalDurationMin - b.totalDurationMin)[0];
+  if (quick && out[0]?.o === quick) out[0].tag = 'משתלם ומהיר'; else add(quick, 'הכי מהיר');
+  for (const o of byValue) if (!out.some((x) => x.o.airlines.join() === o.airlines.join())) add(o, '');
+  for (const o of byValue) add(o, '');
+  return out;
 }
 /** Moves one end of the range; the other end follows when the trip would become too short. */
 function setDates(end, value) {
@@ -49,16 +64,13 @@ function setDates(end, value) {
   }
 }
 const airlineName = (c) => data.airlines?.[c]?.name || c;
-const airlinesOf = (o) => [...new Set(o.airlines)].map(airlineName).join(' + ');
 const paxLabel = () => (state.travelers === 2 ? 'לזוג' : `ל-${state.travelers} נוסעים`);
 const viaName = (c) => CITY[c] || `\u2068${c}\u2069`;
 const stopsText = (o) => {
-  const via = o.outbound?.via || [], n = via.length || (o.calendar || o.outbound?.estimated ? o.maxStops : o.outbound?.stops ?? o.maxStops);
-  const base = n === 0 ? 'ישירה' : n === 1 ? 'עצירה אחת' : `${n} עצירות`;
-  return `${o.calendar && n ? 'עד ' : ''}${base}${via.length ? `: ${via.map(viaName).join(', ')}` : ''}`;
+  const n = o.outbound?.via?.length || (o.calendar || o.outbound?.estimated ? o.maxStops : o.outbound?.stops ?? o.maxStops);
+  return `${o.calendar && n ? 'עד ' : ''}${n === 0 ? 'ישירה' : n === 1 ? 'עצירה אחת' : `${n} עצירות`}`;
 };
-const airlinesText = (o) => (o.airlines.length ? airlinesOf(o) : 'פרטי הטיסה ב-Google Flights');
-const sortedSources = (o) => [...o.sources].sort((a, b) => a.price - b.price);
+const airlinesText = (o) => [...new Set(o.airlines)].map(airlineName).join(' + ');
 
 function ago(iso) {
   if (!iso) return '';
@@ -96,40 +108,75 @@ function bookLink(src, o, cls, label) {
   return `<a class="${cls}" href="${esc(url)}" target="_blank" rel="noopener">${text}</a>`;
 }
 const sellerName = (s) => s?.label?.replace(/ \(.*\)$/, '') || 'Google Flights';
-const bookCta = (o, cls = 'btn primary') => { const s = sortedSources(o)[0]; return bookLink(s, o, cls + ' stack', `לאתר ההזמנה|${sellerName(s)}`); };
+const bookCta = (o) => { const q = quote(o); return bookLink(q.src, o, 'btn primary', `לאתר ${sellerName(q.src)}`); };
 
 // ---------- header ----------
-function routeSvg(o) {
-  const vias = (o.outbound?.via || []).slice(0, 2), from = o.origin, to = o.destination;
-  const at = (t) => [(1 - t) ** 2 * 296 + 2 * t * (1 - t) * 160 + t * t * 24, (1 - t) ** 2 * 62 + 2 * t * (1 - t) * -8 + t * t * 62]; // point on the arc
-  const spots = vias.length === 2 ? [0.32, 0.68] : [0.5];
-  return `<svg class="route" viewBox="0 0 320 86" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
-    <path d="M296 62 Q160 -8 24 62" fill="none" stroke="rgba(255,255,255,.45)" stroke-width="2" stroke-dasharray="5 6"/>
-    <circle cx="296" cy="62" r="5" fill="#fff"/><circle cx="24" cy="62" r="5" fill="var(--accent)"/>
-    ${vias.map((v, i) => { const [x, y] = at(spots[i]); return `<circle cx="${x}" cy="${y}" r="4" fill="var(--band)" stroke="#fff" stroke-width="2"/><text x="${x}" y="${y - 11}" text-anchor="middle" class="city">${esc(CITY[v] || v)}</text>`; }).join('')}
-    ${(([x, y]) => `<g transform="translate(${x} ${y}) rotate(${vias.length === 1 ? 196 : 180}) scale(1.15)">`)(at(vias.length === 1 ? 0.3 : 0.5))}<path d="M10 0 C10 -1 8.5 -1.6 7 -1.6 L2 -1.6 L-3 -8.5 L-5.2 -8.5 L-2.4 -1.6 L-7 -1.6 L-9 -4.2 L-10.6 -4.2 L-9.4 0 L-10.6 4.2 L-9 4.2 L-7 1.6 L-2.4 1.6 L-5.2 8.5 L-3 8.5 L2 1.6 L7 1.6 C8.5 1.6 10 1 10 0 Z" fill="#fff"/></g>
-    <text x="296" y="84" text-anchor="middle">${esc(from)} <tspan class="city">${esc(CITY[from] || '')}</tspan></text>
-    <text x="24" y="84" text-anchor="middle">${esc(to)} <tspan class="city">${esc(CITY[to] || '')}</tspan></text>
-  </svg>`;
+const ICON = {
+  pax: '<path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"/>',
+  stops: '<circle cx="4.5" cy="12" r="2.2"/><circle cx="19.5" cy="12" r="2.2"/><path d="M6.7 12h3M14.3 12h3"/><circle cx="12" cy="12" r="1.6"/>',
+  carry: '<rect x="7" y="8" width="10" height="11" rx="2"/><path d="M10 8V3.5h4V8M9.5 19v2M14.5 19v2"/>',
+  checked: '<rect x="3.5" y="7.5" width="17" height="12.5" rx="2.5"/><path d="M9 7.5v-3h6v3M8 7.5V20M16 7.5V20"/>',
+};
+const icon = (k) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg>`;
+const price = (o) => `${isChecked(o) ? '' : '<i class="about">≈</i>'}${ils(quote(o).price)}`;
+
+/** The way there as a line of dots: Tel Aviv, stops, destination. */
+function pathHtml(o) {
+  if (o.calendar || !o.outbound?.via) return '';
+  const pts = [o.origin, ...o.outbound.via, o.destination];
+  return `<div class="path">${pts.map((c, i) => `<span class="${i === 0 || i === pts.length - 1 ? 'end' : ''}"><i></i>${esc(viaName(c))}</span>`).join('')}</div>`;
+}
+/** What the chosen seller includes. */
+function bagsHtml(o) {
+  const { src, ok } = quote(o), b = src.bags || {}, out = [];
+  if (b.carry > 0) out.push(['carry', `${b.carry > 1 ? `${b.carry} טרולי` : 'טרולי'} כלול`, 'yes']);
+  if (b.checked > 0) out.push(['checked', `${b.checked > 1 ? `${b.checked} מזוודות` : 'מזוודה'} ${b.checked > 1 ? 'כלולות' : 'כלולה'}`, 'yes']);
+  if (!ok) {
+    if (state.checked > (b.checked || 0)) out.push(['checked', 'מזוודה בתוספת', 'no']);
+    if (state.carry > 1 && !(b.carry >= state.carry)) out.push(['carry', 'טרולי שני בתוספת', 'no']);
+  } else if (b.checked === 0) out.push(['checked', 'בלי מזוודה', '']);
+  return out.length ? `<div class="bags">${out.map(([i, t, c]) => `<span class="${c}">${icon(i)}${t}</span>`).join('')}</div>` : '';
 }
 
+// ---------- header ----------
 function renderDests() {
-  const codes = Object.keys(data.destinations);
-  const prices = codes.map((c) => cheapestOf(c)?.price ?? Infinity);
-  const min = Math.min(...prices);
-  $('#dests').innerHTML = codes.map((c, i) => {
-    const d = data.destinations[c];
-    return `<button class="dest ${c === state.dest ? 'on' : ''}" data-dest="${c}"><b>${d.flag} ${esc(d.name)}</b><small>${prices[i] < Infinity ? `${ils(prices[i])}${prices[i] === min && prices.filter(Number.isFinite).length > 1 ? ' · <span class="tag">הכי זול</span>' : ''}` : '—'}</small></button>`;
+  const show = state.tab !== 'trend';
+  $('#dests').innerHTML = Object.entries(data.destinations).map(([c, d]) => {
+    const o = show && cheapestOf(c);
+    return `<button class="dest ${c === state.dest ? 'on' : ''}" data-dest="${c}" aria-pressed="${c === state.dest}"><b>${d.flag} ${esc(d.name)}</b>${o ? `<small class="num">${ils(quote(o).price)}</small>` : ''}</button>`;
   }).join('');
+}
+
+/** The four trip options. Tapping one opens its choices, with what each choice does to the price. */
+const OPTIONS = {
+  pax: { field: 'travelers', name: 'נוסעים', values: [1, 2, 3, 4, 5, 6], show: (v) => v },
+  stops: { field: 'stops', name: 'עצירות', values: [1, 2], show: (v) => `עד ${v}` },
+  carry: { field: 'carry', name: 'טרולי', values: [0, 1, 2], show: (v) => v || 'בלי' },
+  checked: { field: 'checked', name: 'מזוודה', values: [0, 1, 2], show: (v) => v || 'בלי' },
+};
+function choiceNote(k, v) {
+  if (k === 'pax') return '';
+  if (k === 'stops') { const o = cheapestOf(state.dest, false, v); return o ? ils(quote(o).price) : '—'; }
+  if (!v) return '';
+  const bags = (n) => (k === 'carry' ? [n, state.checked] : [state.carry, n]);
+  const best = (n) => { const ps = offersOf(state.dest).map((o) => quote(o, ...bags(n))).filter((q) => q.ok).map((q) => q.price); return ps.length ? Math.min(...ps) : null; };
+  const with_ = best(v), without = best(0);
+  return with_ == null ? 'בתוספת' : with_ > without ? `+${ils(with_ - without)}` : 'כלול';
+}
+function optionsHtml() {
+  const cur = OPTIONS[state.open];
+  return `<div class="opts">${Object.entries(OPTIONS).map(([k, x]) => `<button data-opt="${k}" class="${state.open === k ? 'on' : ''}" aria-expanded="${state.open === k}">${icon(k)}<b>${x.show(state[x.field])}</b><small>${x.name}</small></button>`).join('')}</div>
+    ${cur ? `<div class="choices" role="group" aria-label="${cur.name}">${cur.values.map((v) => { const n = choiceNote(state.open, v); return `<button data-set="${cur.field}" data-v="${v}" class="${state[cur.field] === v ? 'on' : ''}" aria-pressed="${state[cur.field] === v}"><b>${cur.show(v)}</b>${n ? `<small class="num">${n}</small>` : ''}</button>`; }).join('')}</div>
+      ${state.open === 'carry' || state.open === 'checked' ? '<p class="hint">לכל נוסע, הלוך-חזור</p>' : ''}` : ''}`;
 }
 
 function renderDates() {
   const box = (end, lbl, aria) => { const [lo, hi] = limits()[end], v = state[end]; return `<div class="dbox"><button data-move="${end}" data-v="-1" aria-label="${aria}: יום אחד אחורה" ${v <= lo ? 'disabled' : ''}>−</button>
     <label><small>${lbl}</small><b class="num">${day(v)}</b><input type="date" id="in-${end}" value="${v}" min="${lo}" max="${hi}" aria-label="${aria}"></label>
     <button data-move="${end}" data-v="1" aria-label="${aria}: יום אחד קדימה" ${v >= hi ? 'disabled' : ''}>+</button></div>`; };
-  $('#dates').innerHTML = state.tab === 'trend' ? '' : `<div class="dboxes">${box('from', 'יציאה מ־', 'יציאה לא לפני')}${box('to', 'חזרה עד', 'חזרה לא אחרי')}</div>
-    <div class="stops" role="group" aria-label="מספר עצירות">${[[1, 'עד עצירה אחת'], [2, 'עד 2 עצירות']].map(([n, t]) => `<button data-stops="${n}" class="${state.stops === n ? 'on' : ''}" aria-pressed="${state.stops === n}">${t}</button>`).join('')}</div>
-    ${isDefaultDates() ? '' : `<button class="reset" data-reset="1">חזרה ל-${dm(defaultDates().from)}–${dm(defaultDates().to)}</button>`}`;
+  $('#dates').innerHTML = state.tab !== 'best' ? '' : `<div class="dboxes">${box('from', 'יציאה מ־', 'יציאה לא לפני')}${box('to', 'חזרה עד', 'חזרה לא אחרי')}</div>
+    ${isDefaultDates() ? '' : `<button class="reset" data-reset="1">חזרה ל-${dm(defaultDates().from)}–${dm(defaultDates().to)}</button>`}
+    ${optionsHtml()}`;
 }
 
 function renderHero() {
@@ -137,182 +184,134 @@ function renderHero() {
   if (state.tab !== 'best') { hero.innerHTML = ''; return; }
   const o = cheapestOf(state.dest), any = cheapestOf(state.dest, true);
   if (!o) {
-    const blockedBySeder = state.seder && sederRule() && d.offers.some((x) => x.departDate >= state.from && x.returnDate <= state.to);
-    hero.innerHTML = `<div class="hero-line">${!d.offers.length ? `עוד אין מחירים ל${esc(d.name)}.`
-      : blockedBySeder ? 'בתאריכים האלה לא תהיו בחו״ל בליל הסדר.' : `לא נמצאה טיסה עם עד ${state.stops > 1 ? '2 עצירות' : 'עצירה אחת'} בתאריכים האלה.`}</div>
-      <div class="cta-row">${blockedBySeder ? '<button class="btn primary" id="seder">להציג בכל זאת</button>' : ''}${any ? `<button class="btn ghost" data-range="${any.departDate}|${any.returnDate}">הכי זול: ${ils(any.price)}</button>` : ''}</div>`;
+    const blocked = state.seder && sederRule() && d.offers.some((x) => x.departDate >= state.from && x.returnDate <= state.to);
+    hero.innerHTML = `<div class="deal"><b>${!d.offers.length ? 'עוד אין מחירים' : blocked ? 'בתאריכים האלה תהיו בארץ בליל הסדר' : 'אין טיסה בתאריכים האלה'}</b>
+      ${blocked ? '<button class="btn primary" id="seder">להציג בכל זאת</button>' : ''}${any ? `<button class="btn soft" data-range="${any.departDate}|${any.returnDate}">${dm(any.departDate)}–${dm(any.returnDate)} · ${ils(quote(any).price)}</button>` : ''}</div>`;
     return;
   }
-  const pills = [];
-  const low = isDefaultDates() ? d.preferred : null;
-  if (low?.lowestEver && low.history.length > 1 && o.price <= low.lowestEver.price) pills.push(['המחיר הנמוך עד היום בתאריכים האלה', 'good']);
-  if (sederRule() && o.departDate <= sederRule().lastDeparture && o.returnDate >= sederRule().firstReturn) pills.push(['ליל הסדר בחו״ל', '']);
-  const saves = any && any.price < o.price ? o.price - any.price : 0;
-  const two = state.stops < 2 && cheapestOf(state.dest, false, 2), twoSaves = two && two.price < o.price ? o.price - two.price : 0;
-  const bag = sortedSources(o)[0]?.checkedBag;
-  if (bag) pills.push(['כולל מזוודה', '']);
-  hero.innerHTML = `<div class="hero-line lead">הכי זול בתאריכים שבחרת · נבדק ${ago(sortedSources(o)[0]?.checkedAt)}</div>
-    <div class="hero-price"><span class="big num">${ils(o.price)}</span><span class="per">לאדם, הלוך-חזור</span></div>
-    <div class="hero-line"><b>${ils(o.price * state.travelers)} ${paxLabel()}</b> · ${day(o.departDate)} עד ${day(o.returnDate)} · ${o.nights} לילות</div>
-    <div class="hero-line"><bdi>${esc(airlinesText(o))}</bdi> · ${esc(stopsText(o))}${o.outbound?.durationMin ? ` · ${dur(o.outbound.durationMin)} בהלוך` : ''}</div>
-    ${pills.length ? `<div class="pills">${pills.map(([t, c]) => `<span class="pill ${c}">${esc(t)}</span>`).join('')}</div>` : ''}
-    ${twoSaves ? `<button class="save" data-stops="2"><span>עם 2 עצירות: <b class="nw num">${ils(two.price)}</b></span><em>לחסוך ${ils(twoSaves)} לאדם ‹</em></button>` : ''}
-    ${saves ? `<button class="save" data-range="${any.departDate}|${any.returnDate}"><span>גמישים? <b class="nw">${dm(any.departDate)}–${dm(any.returnDate)}</b> ב-<b class="nw num">${ils(any.price)}</b></span><em>לחסוך ${ils(saves)} לאדם ‹</em></button>` : ''}
-    <div class="cta-row">${bookCta(o)}<button class="btn ghost" data-open="${esc(o.fingerprint)}">פרטים והשוואה</button></div>
-    ${o.calendar ? '' : routeSvg(o)}`;
-}
-
-function renderFilters() {
-  $('#filters').innerHTML = `<div class="filters-in">
-    <div class="chipctl" role="group" aria-label="מספר נוסעים"><button data-pax="-1" aria-label="פחות נוסעים">−</button><span>${state.travelers} ${state.travelers === 1 ? 'מבוגר' : 'מבוגרים'}</span><button data-pax="1" aria-label="עוד נוסע">+</button></div>
-    ${sederRule() ? `<button class="toggle" id="seder" aria-pressed="${state.seder}"><i></i>ליל הסדר בחו״ל</button>` : ''}
-  </div>`;
+  const q = quote(o), low = isDefaultDates() && !state.checked && state.stops > 1 ? d.preferred : null;
+  const record = low?.lowestEver && low.history.length > 1 && q.price <= low.lowestEver.price;
+  // one tip only: the change that saves the most
+  const two = state.stops < 2 && cheapestOf(state.dest, false, 2), tips = [];
+  if (any && quote(any).rank < q.rank) tips.push([q.rank - quote(any).rank, `data-range="${any.departDate}|${any.returnDate}"`, `${dm(any.departDate)}–${dm(any.returnDate)}`]);
+  if (two && quote(two).rank < q.rank) tips.push([q.rank - quote(two).rank, 'data-set="stops" data-v="2"', 'עם 2 עצירות']);
+  const tip = tips.sort((a, b) => b[0] - a[0])[0];
+  hero.innerHTML = `<div class="deal">
+    <div class="deal-top"><span class="badge">${record ? 'שיא: הכי זול עד היום' : 'הכי זול'}</span><span class="muted small">${ago(q.src.checkedAt)}</span></div>
+    <button class="deal-main" data-open="${esc(o.fingerprint)}" aria-label="פרטי הטיסה">
+      <span class="deal-price"><span class="big num">${price(o)}</span><span class="per">לאדם</span><span class="sum num">${ils(q.price * state.travelers)} ${paxLabel()}</span></span>
+      <span class="deal-when"><b>${day(o.departDate)} – ${day(o.returnDate)}</b><span>${o.nights} לילות${o.outbound?.durationMin ? ` · ${hours(o.outbound.durationMin)}` : ` · ${stopsText(o)}`}</span></span>
+      ${pathHtml(o)}
+      ${o.airlines.length ? `<bdi class="air">${esc(airlinesText(o))}</bdi>` : ''}
+      ${bagsHtml(o)}
+    </button>
+    <div class="cta-row">${bookCta(o)}<button class="btn soft" data-open="${esc(o.fingerprint)}">פרטים</button></div>
+  </div>
+  ${tip ? `<button class="save" ${tip[1]}><span>${tip[2]}</span><em class="num">חוסך ${ils(tip[0])} ‹</em></button>` : ''}`;
 }
 
 // ---------- tabs ----------
 function tabBest() {
-  const cheapest = cheapestOf(state.dest);
-  const top3 = top3Of(state.dest);
-  if (!top3.length) return '';
-  const fastest = Math.min(...top3.map((o) => o.totalDurationMin || Infinity));
-  return `<section class="section">
-    <h2>${top3.length === 3 ? '3 ההצעות הטובות' : 'ההצעות הטובות'} ל-${dm(state.from)}–${dm(state.to)}</h2>
-    <p class="sub">לפי מחיר, משך הטיסה ואיכות העצירה, מחברות תעופה שונות אם יש. לחיצה פותחת פרטים והשוואת ספקים.</p>
-    <ol class="rows">${top3.map((o, i) => {
-      const tags = [];
-      if (sortedSources(o)[0]?.checkedBag) tags.push(['כולל מזוודה', '']);
-      if (o.fingerprint === cheapest?.fingerprint) tags.push(['הכי זול', 'good']);
-      if (o.totalDurationMin === fastest && top3.length > 1) tags.push(['הכי קצר', 'hot']);
-      tags.push([stopsText(o), '']);
-      if (o.outbound?.durationMin) tags.push([dur(o.outbound.durationMin) + ' בכיוון', '']);
-      const diff = cheapest && o.price > cheapest.price ? ` <small>(+${ils(o.price - cheapest.price)})</small>` : '';
-      return `<li><button class="row ${i === 0 ? 'first' : ''}" data-open="${esc(o.fingerprint)}">
-        <span class="rank">${i + 1}</span>
-        <span class="p num">${ils(o.price)} <small>לאדם</small>${diff}</span>
-        <span class="chev">‹</span>
-        <span class="d"><b>${day(o.departDate)} – ${day(o.returnDate)}</b> · <bdi>${esc(airlinesText(o))}</bdi></span>
-        <span class="tags">${tags.map(([t, c]) => `<span class="tag-s ${c}">${esc(t)}</span>`).join('')}</span>
-      </button></li>`;
-    }).join('')}</ol>
-  </section>`;
+  const hero = cheapestOf(state.dest), more = hero ? moreOf(state.dest, hero) : [];
+  if (!more.length) return '';
+  return `<section class="section"><h2>עוד הצעות טובות</h2>
+    <ul class="rows">${more.map(({ o, tag }) => `<li><button class="row" data-open="${esc(o.fingerprint)}">
+      <span class="row-info">${tag ? `<span class="badge">${tag}</span>` : ''}<b>${day(o.departDate)} – ${day(o.returnDate)}</b>
+        <small>${esc(viaName(o.destination))} · ${stopsText(o)}${o.outbound?.durationMin ? ` · ${hours(o.outbound.durationMin)}` : ''}</small></span>
+      <span class="row-price"><b class="num">${price(o)}</b><small>${quote(o).ok ? 'לאדם' : 'בלי מזוודה'}</small></span>
+    </button></li>`).join('')}</ul></section>`;
 }
 
 function heatmap() {
   const t = data.trip, matrix = matrixOf(state.dest), prices = Object.values(matrix).map((v) => v.price);
-  const lo = Math.min(...prices), hi = Math.max(...prices), best = cheapestOf(state.dest);
+  const lo = Math.min(...prices), hi = Math.max(...prices);
   const cols = []; for (let n = t.nightsMin; n <= t.nightsMax; n++) cols.push(n);
   let rows = '';
   for (let dep = t.departFrom; dep <= t.departTo; dep = addDays(dep, 1)) {
     const hol = t.holidayStart && dep >= t.holidayStart && dep <= t.holidayEnd;
     rows += `<tr class="${hol ? 'hol' : ''}"><th>${day(dep)}</th>`;
     for (const n of cols) {
-      const r = addDays(dep, n), v = matrix[key(dep, r)], sel = best && dep === best.departDate && r === best.returnDate;
-      const cls = `num${sel ? ' sel' : ''}${inDates({ departDate: dep, returnDate: r }) ? '' : ' out'}`;
+      const r = addDays(dep, n), v = matrix[key(dep, r)], cls = `num${sederOk(dep, r) ? '' : ' out'}`;
       rows += v
-        ? `<td class="${cls}${v.price === lo ? ' min' : ''}" style="--f:${(hi === lo ? 0 : (v.price - lo) / (hi - lo)).toFixed(3)}"><button data-range="${dep}|${r}" aria-label="${day(dep)} עד ${day(r)}, ${ils(v.price)}">${Math.round(v.price).toLocaleString('en-US')}<small>${dm(r)}</small></button></td>`
+        ? `<td class="${cls}${v.price === lo ? ' min' : ''}" style="--f:${(hi === lo ? 0 : (v.price - lo) / (hi - lo)).toFixed(3)}"><button data-pick="${dep}|${r}" aria-label="${day(dep)} עד ${day(r)}, ${ils(v.price)}">${Math.round(v.price).toLocaleString('en-US')}<small>${dm(r)}</small></button></td>`
         : `<td class="empty ${cls}">—</td>`;
     }
     rows += '</tr>';
   }
-  return `<table class="heat"><thead><tr><th>יציאה</th>${cols.map((n) => `<th>${n} לילות</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>
-    <div class="legend"><span>זול</span><i></i><span>יקר</span></div>`;
+  return `<table class="heat"><thead><tr><th>יציאה</th>${cols.map((n) => `<th>${n} לילות</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>`;
 }
 
 function tabDates() {
-  const d = destData(), t = data.trip, o = cheapestOf(state.dest);
-  return `${o ? `<div class="result"><div class="muted small">הכי זול בתאריכים שבחרת</div>
-      <div><span class="big num">${ils(o.price)}</span> <span class="muted">לאדם · ${ils(o.price * state.travelers)} ${paxLabel()}</span></div>
-      <div class="muted">${day(o.departDate)} עד ${day(o.returnDate)} · <bdi>${esc(airlinesText(o))}</bdi> · ${esc(stopsText(o))}</div>
-      <div class="cta-row">${bookCta(o)}<button class="btn ghost" data-open="${esc(o.fingerprint)}">פרטים</button></div></div>`
-    : '<div class="result">אין מחיר בתאריכים שבחרת.</div>'}
-  <section class="section" style="margin-top:22px">
-    <h2>לוח מחירים</h2>
-    <p class="sub">מחיר לאדם עם עד ${state.stops > 1 ? '2 עצירות' : 'עצירה אחת'}, ומתחתיו תאריך החזרה. לחיצה על מחיר בוחרת את התאריכים האלה. התאריכים שמחוץ לבחירה שלך מעומעמים. פסח: ${dm(t.holidayStart)}–${dm(t.holidayEnd)}.</p>
-    ${Object.keys(matrixOf(state.dest)).length ? heatmap() : `<p>עוד אין מחירים ל${esc(d.name)}.</p>`}
+  const has = Object.keys(matrixOf(state.dest)).length;
+  return `<section class="section">
+    <div class="head"><h2>לוח מחירים</h2>${sederRule() ? `<button class="toggle" id="seder" aria-pressed="${state.seder}"><i></i>סדר בחו״ל</button>` : ''}</div>
+    <p class="sub">₪ לאדם · עד ${state.stops} עצירות · בלי מזוודה</p>
+    ${has ? heatmap() : '<p>עוד אין מחירים.</p>'}
   </section>`;
 }
 
 function sparkline(points) {
-  if (points.length < 2) return '<p class="sub">הגרף יתמלא עם כל סריקה (כמה פעמים ביום).</p>';
+  if (points.length < 2) return '';
   const w = 320, h = 90, ps = points.map((p) => p.price), lo = Math.min(...ps), hi = Math.max(...ps), span = hi - lo || 1;
   const xy = points.map((p, i) => `${((i / (points.length - 1)) * w).toFixed(1)},${(h - 8 - ((p.price - lo) / span) * (h - 16)).toFixed(1)}`).join(' ');
-  return `<svg viewBox="0 0 ${w} ${h}" class="spark" preserveAspectRatio="none" aria-label="גרף מחיר"><polyline points="${xy}" fill="none" stroke="currentColor" stroke-width="3" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"/></svg>
-    <div class="legend"><span>${ils(hi)}</span><span style="flex:1"></span><span>${ils(lo)}</span></div>`;
+  return `<svg viewBox="0 0 ${w} ${h}" class="spark" preserveAspectRatio="none" role="img" aria-label="גרף מחיר, מ-${ils(ps[0])} ל-${ils(ps.at(-1))}"><polyline points="${xy}" fill="none" stroke="currentColor" stroke-width="3" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"/></svg>
+    <div class="legend num"><span>${dm(points[0].t)}</span><span>היום</span></div>`;
 }
 
 function tabTrend() {
-  const d = destData(), c = cheapestOf(state.dest), ins = d.insights;
-  const mine = isDefaultDates() && d.preferred;
-  const sourcesNames = { travelpayouts: 'Aviasales (מאות סוכנויות)', serpapi: 'Google Flights (חברות תעופה וסוכנויות)', duffel: 'Duffel (ישירות מחברות התעופה)', demo: 'נתוני דמו' };
-  return `<section class="section">
-    <h2>מגמת המחיר ל${esc(d.name)}</h2>
-    <p class="sub">${mine ? `המחיר הזול ביותר ל-${dm(state.from)}–${dm(state.to)} בכל סריקה, לאדם.` : 'המחיר הזול ביותר בכל התאריכים, בכל סריקה, לאדם.'}</p>
+  const d = destData(), p = d.preferred, points = p ? p.history : d.history, now = points.at(-1), low = (p || d).lowestEver;
+  return `<div class="card" id="push-box" hidden></div>
+  <section class="section">
+    <h2>${esc(d.name)}${p ? ` · ${dm(defaultDates().from)}–${dm(defaultDates().to)}` : ''}</h2>
     <div class="kpis">
-      <div class="kpi"><b class="num">${c ? ils(c.price) : '—'}</b><span>עכשיו · ${dm(state.from)}–${dm(state.to)}</span></div>
-      <div class="kpi"><b class="num">${d.lowestEver ? ils(d.lowestEver.price) : '—'}</b><span>הכי נמוך בכל התאריכים${d.lowestEver ? ` · ${ago(d.lowestEver.foundAt)}` : ''}</span></div>
+      <div class="kpi"><span>עכשיו</span><b class="num">${now ? ils(now.price) : '—'}</b></div>
+      <div class="kpi"><span>הכי נמוך עד היום</span><b class="num">${low ? ils(low.price) : '—'}</b></div>
     </div>
-    ${sparkline(mine ? mine.history : d.history)}
-    ${ins?.typicalLow ? `<p class="sub" style="margin-top:8px">טווח מחיר רגיל${ins.demo ? ' (דמו)' : ' לפי Google'}: ${ils(ins.typicalLow)}–${ils(ins.typicalHigh)} לאדם</p>` : ''}
+    ${sparkline(points)}
   </section>
-  <section class="section"><div class="card" id="push-box" hidden></div></section>
-  <section class="section"><div class="card">
-    <h2>סטטוס המערכת</h2>
-    <ul class="list">
-      <li><span>עדכון אחרון</span><b>${ago(data.generatedAt)}</b></li>
-      <li><span>מקורות מחיר</span><span>${data.providers.map((p) => esc(sourcesNames[p] || p)).join('<br>')}</span></li>
-      <li><span>התראות במכשיר הזה</span>${{ on: '<span class="ok">פועלות</span>', muted: '<span>כבויות</span>' }[state.bell] || '<span class="warn">עוד לא חוברו</span>'}</li>
-      <li><span>תזכורת שבועית</span><span>כל יום חמישי בבוקר</span></li>
-      <li><span>חיפוש</span><span>${esc(data.origin)} · עד 2 עצירות · ${data.trip.nightsMin}–${data.trip.nightsMax} לילות</span></li>
-    </ul>
-    ${data.errors?.length ? `<details><summary class="small">${data.errors.length} שגיאות בסריקה האחרונה</summary><pre>${esc(data.errors.join('\n'))}</pre></details>` : ''}
-  </div></section>`;
+  <ul class="list">
+    <li><span>עודכן</span><b>${ago(data.generatedAt)}</b></li>
+    <li><span>התראות</span>${{ on: '<b class="ok">פועלות</b>', muted: '<b>כבויות</b>' }[state.bell] || '<b class="warn">לא מחוברות</b>'}</li>
+    <li><span>תזכורת</span><b>כל יום חמישי</b></li>
+  </ul>
+  ${data.errors?.length ? `<details class="small muted"><summary>${data.errors.length} שגיאות בסריקה האחרונה</summary><pre>${esc(data.errors.join('\n'))}</pre></details>` : ''}`;
 }
 
 // ---------- detail sheet ----------
 function legHtml(title, leg, date) {
   if (!leg) return '';
   const segs = leg.segments || [];
-  let body = '';
-  if (segs.length) {
-    segs.forEach((s, i) => {
-      const plus = s.arr?.slice(0, 10) > segs[0].dep?.slice(0, 10) ? ` <small>(+${diffDays(segs[0].dep.slice(0, 10), s.arr.slice(0, 10))})</small>` : '';
-      body += `<div class="seg-line"><span class="dot"></span><div class="t">${esc(s.dep?.slice(11, 16))} · ${esc(CITY[s.from] || s.from)} <small>${esc(s.from)}</small></div></div>
-        <div class="seg-line"><span class="rail"></span><div class="muted small">${esc(airlineName(s.carrier))} ${esc(s.carrier)}${esc(s.flightNo)}</div></div>
-        <div class="seg-line"><span class="dot"></span><div class="t">${esc(s.arr?.slice(11, 16))}${plus} · ${esc(CITY[s.to] || s.to)} <small>${esc(s.to)}</small></div></div>`;
-      const l = leg.layovers?.[i];
-      if (l) body += `<div class="seg-line"><span class="rail"></span><div><span class="lay ${l.durationMin >= 360 ? 'long' : ''}">עצירה ${dur(l.durationMin)}${l.overnight ? ' · לילה' : ''}</span></div></div>`;
-    });
-  } else {
-    body = `<div class="muted small">${leg.estimated ? `עד ${leg.stops > 1 ? '2 עצירות' : 'עצירה אחת'}. את השעות רואים ובוחרים באתר ההזמנה.` : `${leg.departTime ? `יציאה ${esc(leg.departTime)} · ` : ''}${leg.stops === 0 ? 'ישירה' : leg.stops === 1 ? 'עצירה אחת' : `${leg.stops} עצירות`}`}</div>`;
-  }
+  const body = segs.length ? segs.map((s, i) => {
+    const plus = diffDays(segs[0].dep.slice(0, 10), s.arr.slice(0, 10)), l = leg.layovers?.[i];
+    return `<div class="fly"><span class="num">${esc(s.dep.slice(11, 16))}</span><b>${esc(viaName(s.from))}</b><i></i><b>${esc(viaName(s.to))}</b><span class="num">${esc(s.arr.slice(11, 16))}${plus ? `<sup>+${plus}</sup>` : ''}</span></div>
+      <div class="fly-no"><bdi>${esc(airlineName(s.carrier))} ${esc(s.carrier)}${esc(s.flightNo)}</bdi></div>
+      ${l ? `<div class="lay ${l.durationMin >= 360 ? 'long' : ''}">המתנה ${dur(l.durationMin)}${l.overnight ? ' · לילה' : ''}</div>` : ''}`;
+  }).join('') : '<div class="muted small">השעות מופיעות באתר המוכר</div>';
   return `<div class="leg"><h3>${title} · ${day(date)}<span>${leg.estimated ? '' : dur(leg.durationMin)}</span></h3>${body}</div>`;
 }
 
 function openSheet(fp) {
   const o = byFp(fp);
   if (!o) return;
-  const src = sortedSources(o), best = src[0]?.price || o.price, worst = Math.max(...src.map((s) => s.price));
+  const q = quote(o), src = sortedSources(o), checked = isChecked(o);
+  const bagText = (s) => (!s.bags ? '' : s.bags.checked > 0 ? `${s.bags.checked > 1 ? `${s.bags.checked} מזוודות` : 'כולל מזוודה'}` : s.bags.checked === 0 ? 'בלי מזוודה' : 'מזוודה: לא צוין');
   $('#sheet').innerHTML = `<div class="grab"></div>
     <div class="sheet-head"><div>
-      <div class="big num">${ils(o.price)} <span class="muted" style="font-size:16px;font-weight:500">לאדם</span></div>
-      <div class="muted">${ils(o.price * state.travelers)} ${paxLabel()} · ${o.nights} לילות · <bdi>${esc(airlinesText(o))}</bdi></div>
+      <div class="big num">${price(o)} <span class="per">לאדם</span></div>
+      <div class="muted">${ils(q.price * state.travelers)} ${paxLabel()} · ${o.nights} לילות</div>
     </div><button class="close" data-close="1" aria-label="סגירה">✕</button></div>
+    ${bagsHtml(o)}
+    ${checked ? '' : '<p class="note">מחיר משוער מגוגל. עוד לא נבדק מול המוכרים.</p>'}
     ${legHtml('הלוך', o.outbound, o.departDate)}${legHtml('חזור', o.inbound, o.returnDate)}
-    <div class="sellers"><h3 style="font-size:15px;margin:0 0 4px">השוואת ספקים (${src.length})</h3>
-      ${src.map((s, i) => `<div class="seller ${i === 0 ? 'best' : ''}">
-        <div class="name">${esc(sellerName(s))} <small>${KIND[s.kind] || ''}${s.cached ? ' · מחיר שמור' : ''}${s.checkedBag ? ' · כולל מזוודה' : ''}</small></div>
-        <div class="pr num">${ils(s.price)}${i > 0 ? ` <small class="muted">+${ils(s.price - best)}</small>` : ''}</div>
-        <div class="meter"><i style="width:${worst === best ? 100 : 55 + (45 * (worst - s.price)) / (worst - best)}%"></i></div>
-        ${s.booking || s.url ? `<div>${bookLink(s, o, 'go', 'לטיסה הזו אצל ' + sellerName(s))}</div>` : ''}
-      </div>`).join('')}
-      <p class="sub small">נבדק ${ago(src[0]?.checkedAt)}. המחיר הסופי נקבע באתר ההזמנה.</p>
-    </div>
-    ${bookCta(o, 'btn primary block')}
-    <div class="seglbl">לבדוק את אותם תאריכים גם ב:</div>
-    <div class="also">${otherSites(o).map(([l, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(l)}</a>`).join('')}</div>`;
+    ${checked ? `<h3 class="h3">איפה קונים</h3><div class="sellers">${src.map((s) => `<div class="seller ${s === q.src ? 'best' : ''}">
+        <span class="name"><bdi>${esc(sellerName(s))}</bdi><small>${bagText(s)}</small></span><b class="num">${ils(s.price)}</b>${bookLink(s, o, 'go', 'לאתר')}</div>`).join('')}</div>
+      ${src.some((s) => s.bags?.checked > 1) && o.airlines.includes('QR') ? '<p class="sub small">ב-Qatar מגבילים גם את המשקל הכולל. בודקים באתר לפני תשלום.</p>' : ''}` : ''}
+    <div class="also">${otherSites(o).map(([l, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(l)}</a>`).join('')}</div>
+    <div class="sheet-cta">${bookCta(o)}</div>`;
   $('#sheet-wrap').hidden = false;
   document.body.style.overflow = 'hidden';
-  $('#sheet .close').focus();
+  $('#sheet').scrollTop = 0;
+  $('#sheet .close').focus({ preventScroll: true });
 }
 function closeSheet() { $('#sheet-wrap').hidden = true; document.body.style.overflow = ''; }
 
@@ -361,7 +360,7 @@ function renderPush(extra = '') {
   if (!box) return;
   box.hidden = state.bell === 'on' || state.bell === 'muted';
   if (box.hidden) return;
-  let html = '<h2>התראות לנייד</h2><p class="sub">התראה בכל ירידת מחיר, ותזכורת בכל יום חמישי.</p>';
+  let html = '<h2>התראות לנייד</h2>';
   if (!hasPush()) {
     html += /iPhone|iPad/.test(navigator.userAgent) && !standalone()
       ? '<p>באייפון: בספארי לוחצים על כפתור השיתוף ואז על <b>"הוסף למסך הבית"</b>. פותחים את האפליקציה מהאייקון וחוזרים לכאן.</p>'
@@ -387,14 +386,13 @@ function render() {
   renderDests();
   renderDates();
   renderHero();
-  renderFilters();
   for (const b of document.querySelectorAll('.tabbar button')) b.classList.toggle('on', b.dataset.tab === state.tab);
-  const demo = data.mode === 'demo' ? '<div class="note"><b>מצב דמו:</b> המחירים להמחשה בלבד, עד שיחוברו מקורות המחיר האמיתיים.</div>' : '';
+  const demo = data.mode === 'demo' ? '<div class="note">דמו: המחירים להמחשה בלבד</div>' : '';
   $('#app').innerHTML = demo + ({ best: tabBest, dates: tabDates, trend: tabTrend }[state.tab])();
   if (state.tab === 'trend') renderPush();
 }
 
-function save() { store.set('dates', { from: state.from, to: state.to }); store.set('travelers', state.travelers); store.set('stops', state.stops); store.set('seder', state.seder); store.set('tab', state.tab); }
+function save() { store.set('dates', { from: state.from, to: state.to }); store.set('travelers', state.travelers); for (const k of ['stops', 'carry', 'checked']) store.set(k, state[k]); store.set('seder', state.seder); store.set('tab', state.tab); }
 
 function selectDest(code) {
   state.dest = code;
@@ -409,14 +407,15 @@ document.addEventListener('click', (e) => {
   if (t.dataset.close) return closeSheet();
   if (t.dataset.open) return openSheet(t.dataset.open);
   if (t.dataset.dest) return selectDest(t.dataset.dest);
-  if (t.dataset.tab) { state.tab = t.dataset.tab; save(); render(); window.scrollTo({ top: 0 }); return; }
+  if (t.dataset.tab) { state.open = null; state.tab = t.dataset.tab; save(); render(); window.scrollTo({ top: 0 }); return; }
   if (t.id === 'refresh') return load();
   if (t.id === 'bell') return void tapBell();
   if (t.id === 'push-on') return enablePush();
   if (t.id === 'copy-sub') { navigator.clipboard?.writeText($('#sub-json').value).then(() => (t.textContent = 'הועתק ✓'), () => $('#sub-json').select()); return; }
   if (t.id === 'seder') state.seder = !state.seder;
-  if (t.dataset.stops) state.stops = +t.dataset.stops;
-  if (t.dataset.pax) state.travelers = Math.min(9, Math.max(1, state.travelers + +t.dataset.pax));
+  if (t.dataset.opt) state.open = state.open === t.dataset.opt ? null : t.dataset.opt;
+  if (t.dataset.set) state[t.dataset.set] = +t.dataset.v;
+  if (t.dataset.pick) { [state.from, state.to] = t.dataset.pick.split('|'); if (!sederOk(state.from, state.to)) state.seder = false; state.tab = 'best'; window.scrollTo({ top: 0 }); }
   if (t.dataset.move) setDates(t.dataset.move, addDays(state[t.dataset.move], +t.dataset.v));
   if (t.dataset.reset) Object.assign(state, defaultDates());
   if (t.dataset.range) { [state.from, state.to] = t.dataset.range.split('|'); if (!sederOk(state.from, state.to)) state.seder = false; window.scrollTo({ top: 0, behavior: 'smooth' }); }
@@ -441,7 +440,7 @@ async function load() {
     if (saved && saved.from >= l.from[0] && saved.from <= l.from[1] && saved.to >= l.to[0] && saved.to <= l.to[1] && diffDays(saved.from, saved.to) >= data.trip.nightsMin) Object.assign(state, saved);
     await refreshBell();
     state.travelers = +store.get('travelers', data.defaultTravelers || 2);
-    state.stops = +store.get('stops', 2);
+    state.stops = +store.get('stops', 2); state.carry = +store.get('carry', 1); state.checked = +store.get('checked', 0);
     state.seder = store.get('seder', data.trip.sederAbroad?.enabledByDefault ?? false);
     state.tab = store.get('tab', 'best');
     const want = location.hash.slice(1);

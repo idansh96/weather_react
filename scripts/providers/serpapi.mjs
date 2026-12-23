@@ -72,16 +72,39 @@ export async function searchCombo({ cfg, dest, combo, stops }) {
   return { offers, insights };
 }
 
+/** ["1 free carry-on", "2 free checked bags"] -> { carry: 1, checked: 2 } per passenger. null = the seller does not say. */
+export function parseBags(list) {
+  const out = { carry: null, checked: null };
+  for (const x of list || []) {
+    const kind = /carry/i.test(x) ? 'carry' : /checked/i.test(x) ? 'checked' : null;
+    if (!kind) continue;
+    const free = x.match(/(\d+)\s+free/i);
+    if (free) out[kind] = +free[1];
+    else if (/^\s*no\b/i.test(x) || /fee|[$₪€]|ILS|USD/i.test(x)) out[kind] = 0;
+  }
+  return out;
+}
+
+/** Google's list price is sometimes lower than every seller's real price: then the sellers win. */
+export function correctListPrice(offer) {
+  const g = offer.sources.find((s) => s.label === 'Google Flights'), sellers = offer.sources.filter((s) => s.kind !== 'meta');
+  if (!g || !sellers.length) return offer;
+  const min = Math.min(...sellers.map((s) => s.price)), list = g.listPrice ?? g.price;
+  if (min > list * 1.005) { g.listPrice = list; g.price = min; }
+  offer.price = Math.min(...offer.sources.map((s) => s.price));
+  return offer;
+}
+
 /** Same flight, same Google price as last time: keep the sellers we already found instead of losing them. */
 export function keepKnownSellers(offer, prev, now = Date.now()) {
   const google = (o) => o.sources.find((s) => s.label === 'Google Flights');
   const age = now - Date.parse(prev?.bookingOptionsChecked);
-  if (!(age < 5 * 864e5) || google(prev)?.price !== google(offer)?.price) return offer;
-  return Object.assign(offer, {
+  if (!(age < 5 * 864e5) || (google(prev)?.listPrice ?? google(prev)?.price) !== google(offer)?.price) return offer;
+  return correctListPrice(Object.assign(offer, {
     inbound: prev.inbound, totalDurationMin: prev.totalDurationMin, maxStops: prev.maxStops, airlines: prev.airlines,
     googleBookingUrl: prev.googleBookingUrl, bookingOptionsChecked: prev.bookingOptionsChecked,
     sources: [...offer.sources, ...prev.sources.filter((s) => s.label !== 'Google Flights')],
-  });
+  }));
 }
 
 /** 2 extra calls: pick return flight, then fetch booking options (airline vs OTAs). Mutates the offer. */
@@ -114,18 +137,20 @@ export async function enrichWithBookingOptions({ cfg, dest, offer }) {
       url: googleUrl,
       // POSTing this form opens the seller's own page with this exact flight already selected
       booking: req?.url && req?.post_data ? { url: req.url, post: req.post_data } : null,
-      checkedBag: (t.baggage_prices || []).some((x) => /free checked bag/i.test(x)) || null,
+      fare: t.option_title || null,
+      bags: parseBags(t.baggage_prices),
       checkedAt: new Date().toISOString(),
     });
   }
   offer.bookingOptionsChecked = new Date().toISOString();
-  return offer;
+  return correctListPrice(offer);
 }
 
 // ---------- the daily scan ----------
 const NIGHTS = (trip) => Array.from({ length: trip.nightsMax - trip.nightsMin + 1 }, (_, i) => trip.nightsMin + i);
 const PROVIDER = { 1: 'serpapi', 2: 'serpapi2' }; // details are kept separately per stop limit
-const googlePrice = (o) => o.sources.find((x) => x.label === 'Google Flights')?.price ?? o.price;
+const googlePrice = (o) => { const g = o.sources.find((x) => x.label === 'Google Flights'); return g?.listPrice ?? g?.price ?? o.price; };
+const hasBags = (o) => o.sources.some((s) => s.bags);
 
 /** Turns the calendars into offers without flight details, and removes detailed offers the newer calendar proves outdated. */
 export function applyCalendars({ cfg, dest, pool }) {
@@ -205,11 +230,12 @@ export async function scan({ cfg, dest, pool, budget, scopes, nowIso, errors, fu
     applyCalendars({ cfg, dest, pool });
   }
   const tried = new Set();
-  for (const stops of [2, 1]) for (const inScope of scopes) {
+  // A real seller price can turn out higher than Google's list price, and then another flight becomes the
+  // cheapest: keep going until the cheapest flight of every scope has been checked with its sellers.
+  for (let round = 0; round < 3; round++) for (const stops of [2, 1]) for (const inScope of scopes) {
     if (used() + 3 > budget) break;
     const o = mine().find((x) => x.maxStops <= stops && inScope(x));
-    const fresh = o && now - Date.parse(o.bookingOptionsChecked) < 4 * 864e5;
-    if (!o || fresh) continue;
+    if (!o || (hasBags(o) && now - Date.parse(o.bookingOptionsChecked) < 4 * 864e5)) continue;
     const id = `${o.departDate}|${o.returnDate}|${stops}`;
     if (tried.has(id)) continue;
     tried.add(id);

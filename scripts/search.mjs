@@ -189,12 +189,14 @@ export async function run() {
       if (!bestPerCombo.has(k)) { bestPerCombo.set(k, o); matrix[k] = { price: o.price, fp: o.fingerprint, nights: o.nights }; }
     }
     const sederOffers = offers.filter((o) => sederOk(cfg.trip, o));
+    // Alerts and history use prices confirmed by a seller; Google's list alone can be too low.
+    const confirmed = (list) => list.find((o) => o.sources.some((x) => x.kind !== 'meta')) || null;
     const views = {
-      all: { cheapest: offers[0] || null, top3: pickTop(offers, 3) },
-      seder: { cheapest: sederOffers[0] || null, top3: pickTop(sederOffers, 3) },
+      all: { cheapest: confirmed(offers) || offers[0] || null, top3: pickTop(offers, 3) },
+      seder: { cheapest: confirmed(sederOffers) || sederOffers[0] || null, top3: pickTop(sederOffers, 3) },
     };
     const windowOffers = offers.filter((o) => inPreferred(cfg.trip, o));
-    if (cfg.trip.preferred) views.preferred = { cheapest: windowOffers[0] || null, top3: pickTop(windowOffers, 3) };
+    if (cfg.trip.preferred) views.preferred = { cheapest: confirmed(windowOffers) || windowOffers[0] || null, top3: pickTop(windowOffers, 3) };
     // the "main" view drives alerts and the weekly reminder
     const mainView = cfg.trip.sederAbroad?.enabledByDefault && views.seder.cheapest ? views.seder : views.all;
     const top3 = mainView.top3;
@@ -215,8 +217,8 @@ export async function run() {
       h.points = h.points.slice(-500);
       const prev = h.lowestEver;
       const isPrimary = dest.primary || dest.code === cfg.defaultDestination;
-      const shouldAlert = isPrimary || cfg.alerts?.notifyAlsoForNonPrimary;
-      if (!prev || cheapest.price < prev.price) {
+      const shouldAlert = (isPrimary && confirmed([cheapest])) || cfg.alerts?.notifyAlsoForNonPrimary;
+      if ((!prev || cheapest.price < prev.price) && (!isPrimary || confirmed([cheapest]))) {
         const drop = prev ? prev.price - cheapest.price : 0;
         h.lowestEver = { price: cheapest.price, foundAt: nowIso, line: offerLine(cheapest), fp: cheapest.fingerprint };
         if (shouldAlert && (!prev || drop >= (cfg.alerts?.minDropIls ?? 0))) {
@@ -242,7 +244,7 @@ export async function run() {
       const p = h.preferred, prev = p.lowestEver;
       p.points.push({ t: nowIso, price: best.price });
       p.points = p.points.slice(-500);
-      if (!prev || best.price < prev.price) {
+      if ((!prev || best.price < prev.price) && confirmed([best])) {
         const drop = prev ? prev.price - best.price : 0;
         p.lowestEver = { price: best.price, foundAt: nowIso, line: offerLine(best), fp: best.fingerprint };
         const alreadyAlerted = best.fingerprint === cheapest?.fingerprint && alerts.some((x) => x.dest === dest.code);

@@ -6,7 +6,7 @@ import { buildCombos, inWindow, addDays } from '../lib/dates.mjs';
 import { mergeOffers, pickTop, score } from '../lib/scoring.mjs';
 import { makeOffer, legFromSegments } from '../providers/common.mjs';
 import { verdict } from '../weekly.mjs';
-import { applyCalendars } from '../providers/serpapi.mjs';
+import { applyCalendars, parseBags, correctListPrice, keepKnownSellers } from '../providers/serpapi.mjs';
 import { isDue } from '../is-due.mjs';
 import { enabled as duffelEnabled } from '../providers/duffel.mjs';
 
@@ -122,4 +122,18 @@ test('price calendars: fill gaps, drop outdated flights, never override a newer 
   assert.deepEqual(run([detailed(3500, '2026-12-22T00:00:00Z')], cal(3500, '2026-12-23T00:00:00Z')), ['serpapi2:3500']);
   assert.deepEqual(run([detailed(3500, '2026-12-22T00:00:00Z')], cal(4000, '2026-12-23T00:00:00Z')), ['gcal:4000']); // price went up
   assert.deepEqual(run([detailed(4000, '2026-12-23T00:00:00Z')], cal(3500, '2026-12-22T00:00:00Z')), ['serpapi2:4000']); // the search is newer
+});
+
+test('baggage terms and real seller prices', () => {
+  assert.deepEqual(parseBags(['1 free carry-on', '2 free checked bags']), { carry: 1, checked: 2 });
+  assert.deepEqual(parseBags(['1 free carry-on', 'No checked bags']), { carry: 1, checked: 0 });
+  assert.deepEqual(parseBags(['1st checked bag: ₪210']), { carry: null, checked: 0 });
+  assert.deepEqual(parseBags(undefined), { carry: null, checked: null });
+  const make = () => offer(3527, 'Google Flights', 'QR', '2027-04-15', '2027-04-30');
+  const o = make(); o.sources[0].kind = 'meta';
+  o.sources.push({ label: 'Qatar Airways', kind: 'airline', price: 4050, provider: 'serpapi' });
+  o.bookingOptionsChecked = new Date().toISOString();
+  assert.equal(correctListPrice(o).price, 4050); // nobody sells it for 3,527
+  const again = make(); again.sources[0].kind = 'meta';
+  assert.equal(keepKnownSellers(again, o).price, 4050); // and the next scan remembers that
 });
