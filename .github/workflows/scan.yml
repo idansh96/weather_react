@@ -72,6 +72,18 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           APP_URL: ${{ vars.APP_URL }}
+      # Backup for weekly.yml, whose own schedule GitHub sometimes skips. Sends once per Thursday (state/weekly.json).
+      - name: Thursday reminder, if it was not sent yet
+        if: github.event_name == 'schedule'
+        continue-on-error: true
+        run: |
+          [ "$(date -u +%u)" = 4 ] && [ "$(date -u +%-H)" -ge 6 ] && [ "$(date -u +%-H)" -lt 18 ] || exit 0
+          git fetch -q origin "${GITHUB_REF_NAME}" && git show FETCH_HEAD:state/weekly.json > state/weekly.json || true
+          node scripts/weekly.mjs
+        env:
+          EVENT: schedule
+          VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY || vars.VAPID_PRIVATE_KEY }}
+          PUSH_SUBSCRIPTIONS: ${{ secrets.PUSH_SUBSCRIPTIONS || vars.PUSH_SUBSCRIPTIONS }}
       - name: Save results
         run: |
           git config user.name "flight-hunter-bot"
